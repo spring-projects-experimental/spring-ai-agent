@@ -104,7 +104,7 @@ public final class AgentLifecycle {
 
 	/**
 	 * Invoke a sub agent, typically from
-	 * {@link Agent#result(Object, ExecutionContext, String, ExecutionContextPropagation)}:
+	 * {@link Agent#nestedResult(Object, ExecutionContext, String, ExecutionContextPropagation)}:
 	 * create its nested context with the pipeline bound to the invocation, see
 	 * {@link ExecutionPipeline#withListeners(Function)}, then {@link #invoke invoke} it
 	 * and {@link ExecutionContextPropagation#complete complete} its propagation. A

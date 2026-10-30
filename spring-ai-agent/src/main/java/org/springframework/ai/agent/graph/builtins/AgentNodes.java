@@ -139,7 +139,7 @@ public final class AgentNodes {
 
 	/**
 	 * A node that
-	 * {@link Agent#result(Object, ExecutionContext, String, ExecutionContextPropagation)
+	 * {@link Agent#nestedResult(Object, ExecutionContext, String, ExecutionContextPropagation)
 	 * runs} an {@link Agent} as a sub agent, nested in the graph context, the agent
 	 * creating its own context derived from the graph one according to
 	 * {@code propagation}: its own conversation, and the
@@ -154,7 +154,7 @@ public final class AgentNodes {
 	public static <I, O> Node<I, O> agent(String name, Agent<I, O> agent, ExecutionContextPropagation propagation) {
 		return builder(name).inputType(agent.getInputType())
 			.outputType(agent.getOutputType())
-			.action((input, ctx) -> agent.result(input, ctx, name, propagation).output())
+			.action((input, ctx) -> agent.nestedResult(input, ctx, name, propagation).output())
 			.build();
 	}
 

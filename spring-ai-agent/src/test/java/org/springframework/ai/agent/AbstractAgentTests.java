@@ -79,7 +79,7 @@ class AbstractAgentTests {
 			assertThat(run.output()).isEqualTo(5);
 		}
 		ExecutionContext parent = ExecutionContext.root(RunIdentification.random(), ExecutionPipeline.NONE);
-		assertThat(agent.result("hello", parent, "length").output()).isEqualTo(5);
+		assertThat(agent.nestedResult("hello", parent, "length").output()).isEqualTo(5);
 	}
 
 	@Test
@@ -136,7 +136,8 @@ class AbstractAgentTests {
 		EchoAgent agent = EchoAgent.builder().attribute(TENANT, context -> "acme").build();
 		ExecutionContext parent = ExecutionContext.root(RunIdentification.random(), ExecutionPipeline.NONE);
 
-		AgentRunResult<String> result = agent.result("hello", parent, "echo", ExecutionContextPropagation.DELEGATED);
+		AgentRunResult<String> result = agent.nestedResult("hello", parent, "echo",
+				ExecutionContextPropagation.DELEGATED);
 
 		assertThat(result.runId()).isEqualTo(parent.getRunId());
 		assertThat(result.output()).isEqualTo("acme: hello");
@@ -152,8 +153,9 @@ class AbstractAgentTests {
 		ExecutionContext parent = ExecutionContext.root(RunIdentification.random(), ExecutionPipeline.NONE);
 		parent.getConversation().appendMessages(List.of(new UserMessage("earlier")));
 
-		AgentRunResult<String> forked = agent.result("hello", parent, "forked", ExecutionContextPropagation.FORKED);
-		AgentRunResult<String> isolated = agent.result("hello", parent, "isolated",
+		AgentRunResult<String> forked = agent.nestedResult("hello", parent, "forked",
+				ExecutionContextPropagation.FORKED);
+		AgentRunResult<String> isolated = agent.nestedResult("hello", parent, "isolated",
 				ExecutionContextPropagation.ISOLATED);
 
 		assertThat(forked.messages()).map(Message::getText).containsExactly("earlier", "hello", "hello");
@@ -167,7 +169,7 @@ class AbstractAgentTests {
 		EchoAgent agent = EchoAgent.builder().listener(AgentListener.of(AgentEvent.class, events::add)).build();
 		ExecutionContext parent = ExecutionContext.root(RunIdentification.random(), ExecutionPipeline.NONE);
 
-		agent.result("hello", parent, "echo");
+		agent.nestedResult("hello", parent, "echo");
 
 		assertThat(events).map(AbstractAgentTests::describe)
 			.containsExactly("AgentStarted echo/", "Message USER", "Message ASSISTANT", "AgentCompleted echo/ hello");

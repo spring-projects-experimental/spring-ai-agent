@@ -22,7 +22,7 @@
 AgentRunResult<O> result(I input);                                              // blocking, also with a RunIdentification
 AgentRun<I, O> run(I input);                                                    // streamed, see Streaming
 <R> AgentRunResult<O> resumeResult(I input, RunIdentification runId, R value);  // resume an interrupted run
-AgentRunResult<O> result(I input, ExecutionContext parent, String name, ExecutionContextPropagation propagation);  // as a sub agent
+AgentRunResult<O> nestedResult(I input, ExecutionContext parent, String name, ExecutionContextPropagation propagation);  // as a sub agent
 ```
 
 | Agent | What it runs | Tool loop | Built with |

@@ -28,8 +28,8 @@ import org.springframework.ai.chat.metadata.Usage;
  * run.
  * <p>
  * The result of an agent nested in another one, returned by
- * {@link Agent#result(Object, ExecutionContext, String, ExecutionContextPropagation)}, is
- * made of the run identification it shares with its parent context, and of the
+ * {@link Agent#nestedResult(Object, ExecutionContext, String, ExecutionContextPropagation)},
+ * is made of the run identification it shares with its parent context, and of the
  * conversation and the usage of its nested context: depending on the
  * {@link ExecutionContextPropagation}, its messages thus include the ones it started
  * from, for instance a copy of the parent conversation.

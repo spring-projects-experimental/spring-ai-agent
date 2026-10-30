@@ -59,7 +59,7 @@ import org.springframework.core.retry.RetryTemplate;
  * A single agent instance can be invoked both sequentially and concurrently, as long as
  * concurrent invocations use different {@code sessionId}s. It can also be invoked nested
  * in another agent or graph node, see
- * {@link #result(Object, ExecutionContext, String, ExecutionContextPropagation)}.
+ * {@link #nestedResult(Object, ExecutionContext, String, ExecutionContextPropagation)}.
  * <p>
  * Implementations typically extend {@link AbstractAgent} and
  * {@link AbstractAgentBuilder}.
@@ -177,16 +177,16 @@ public interface Agent<I, O> {
 	 * @return the result of the nested run
 	 * @throws InteractionRequiredException if the agent requires a human interaction
 	 */
-	AgentRunResult<O> result(I input, ExecutionContext parentContext, String name,
+	AgentRunResult<O> nestedResult(I input, ExecutionContext parentContext, String name,
 			ExecutionContextPropagation propagation);
 
 	/**
 	 * Shortcut for
-	 * {@link #result(Object, ExecutionContext, String, ExecutionContextPropagation)
-	 * result(input, parentContext, name, ExecutionContextPropagation.DELEGATED)}.
+	 * {@link #nestedResult(Object, ExecutionContext, String, ExecutionContextPropagation)
+	 * nestedResult(input, parentContext, name, ExecutionContextPropagation.DELEGATED)}.
 	 */
-	default AgentRunResult<O> result(I input, ExecutionContext parentContext, String name) {
-		return result(input, parentContext, name, ExecutionContextPropagation.DELEGATED);
+	default AgentRunResult<O> nestedResult(I input, ExecutionContext parentContext, String name) {
+		return nestedResult(input, parentContext, name, ExecutionContextPropagation.DELEGATED);
 	}
 
 	/**

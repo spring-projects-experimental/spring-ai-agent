@@ -59,7 +59,7 @@ import org.springframework.util.Assert;
  * Contexts form a tree: each agent run creates its own context, either a root one, or a
  * {@link #nested(ExecutionContext, ExecutionPipeline, String, ExecutionContextPropagation)
  * nested} one when the agent
- * {@link Agent#result(Object, ExecutionContext, String, ExecutionContextPropagation)
+ * {@link Agent#nestedResult(Object, ExecutionContext, String, ExecutionContextPropagation)
  * runs} inside another agent, as a sub agent. A nested context shares the run
  * identification of its parent context, has a pipeline inheriting from the parent one,
  * inherits its attributes, and derives its own conversation and attribute overrides from
