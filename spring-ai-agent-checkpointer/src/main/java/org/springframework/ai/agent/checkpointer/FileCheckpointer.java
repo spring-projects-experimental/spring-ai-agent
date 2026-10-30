@@ -34,20 +34,22 @@ import java.util.HexFormat;
 import java.util.List;
 
 import org.jspecify.annotations.Nullable;
-import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunIdentification;
 
 /**
- * A {@link Checkpointer} that writes {@link ResumeState}s as JSON to files in a local
- * directory, one file per run named {@code <sha256(sessionId)>-<sha256(runId)>.json}, so
- * that the ids, which can come from a client, never select a path outside of the
- * directory, and two runs never share a file.
+ * A {@link Checkpointer} that writes {@link ResumeState}s, along with the input of the
+ * interrupted runs, as JSON to files in a local directory, one file per run named
+ * {@code <sha256(sessionId)>-<sha256(runId)>.json}, so that the ids, which can come from
+ * a client, never select a path outside of the directory, and two runs never share a
+ * file.
  * <p>
- * Each {@link #save(RunIdentification, ResumeState) save} writes a temporary file then
- * moves it over the previous one, so a crash during a save leaves the previous snapshots
+ * Each {@link #save(RunIdentification, ResumeState) save} and
+ * {@link #saveInput(RunIdentification, JsonNode) input save} writes a temporary file then
+ * moves it over the previous one, so a crash during a save leaves the previous content
  * intact. Saves of the same run are not synchronized, since the attempts of a run are
  * expected to be sequential.
  * <p>
@@ -61,9 +63,6 @@ import org.springframework.ai.agent.RunIdentification;
  * @author Christian Tzolov
  */
 public class FileCheckpointer implements Checkpointer {
-
-	private static final TypeReference<ArrayList<ResumeState>> SNAPSHOTS_TYPE = new TypeReference<>() {
-	};
 
 	private final Path checkpointDir;
 
@@ -82,31 +81,29 @@ public class FileCheckpointer implements Checkpointer {
 	@Override
 	public void save(RunIdentification runId, ResumeState snapshot) {
 		Path file = fileForRunId(runId);
-		List<ResumeState> snapshots = readAllSnapshots(file);
+		Checkpoint checkpoint = read(file);
+		List<ResumeState> snapshots = new ArrayList<>(checkpoint.snapshots());
 		snapshots.add(snapshot);
-		byte[] json = this.jsonMapper.writerFor(SNAPSHOTS_TYPE).writeValueAsBytes(snapshots);
-		try {
-			Path temp = Files.createTempFile(this.checkpointDir, file.getFileName().toString(), ".tmp");
-			try {
-				try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.WRITE)) {
-					channel.write(ByteBuffer.wrap(json));
-					channel.force(true);
-				}
-				move(temp, file);
-			}
-			finally {
-				Files.deleteIfExists(temp);
-			}
-		}
-		catch (IOException ex) {
-			throw new UncheckedIOException(ex);
-		}
+		write(file, new Checkpoint(checkpoint.input(), snapshots));
+	}
+
+	@Override
+	public void saveInput(RunIdentification runId, JsonNode input) {
+		Path file = fileForRunId(runId);
+		write(file, new Checkpoint(input, read(file).snapshots()));
 	}
 
 	@Override
 	public @Nullable ResumeState getLatestSnapshot(RunIdentification runId) {
-		List<ResumeState> snapshots = readAllSnapshots(fileForRunId(runId));
+		List<ResumeState> snapshots = read(fileForRunId(runId)).snapshots();
 		return snapshots.isEmpty() ? null : snapshots.get(snapshots.size() - 1);
+	}
+
+	@Override
+	public @Nullable JsonNode getInput(RunIdentification runId) {
+		JsonNode input = read(fileForRunId(runId)).input();
+		// A JSON null is read as a NullNode
+		return (input == null || input.isNull()) ? null : input;
 	}
 
 	@Override
@@ -123,11 +120,35 @@ public class FileCheckpointer implements Checkpointer {
 		return this.checkpointDir.resolve(sha256(runId.sessionId()) + "-" + sha256(runId.runId()) + ".json");
 	}
 
-	private List<ResumeState> readAllSnapshots(Path file) {
+	private Checkpoint read(Path file) {
 		if (!Files.exists(file)) {
-			return new ArrayList<>();
+			return new Checkpoint(null, List.of());
 		}
-		return this.jsonMapper.readValue(file.toFile(), SNAPSHOTS_TYPE);
+		return this.jsonMapper.readValue(file.toFile(), Checkpoint.class);
+	}
+
+	/**
+	 * Write a temporary file then move it over the previous one, so that a crash during
+	 * the write leaves the previous content intact.
+	 */
+	private void write(Path file, Checkpoint checkpoint) {
+		byte[] json = this.jsonMapper.writeValueAsBytes(checkpoint);
+		try {
+			Path temp = Files.createTempFile(this.checkpointDir, file.getFileName().toString(), ".tmp");
+			try {
+				try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.WRITE)) {
+					channel.write(ByteBuffer.wrap(json));
+					channel.force(true);
+				}
+				move(temp, file);
+			}
+			finally {
+				Files.deleteIfExists(temp);
+			}
+		}
+		catch (IOException ex) {
+			throw new UncheckedIOException(ex);
+		}
 	}
 
 	private static void move(Path source, Path target) throws IOException {
@@ -147,6 +168,14 @@ public class FileCheckpointer implements Checkpointer {
 		catch (NoSuchAlgorithmException ex) {
 			throw new IllegalStateException(ex);
 		}
+	}
+
+	/**
+	 * The content of the file of a run: the input of the run if it was interrupted, and
+	 * its snapshots.
+	 */
+	private record Checkpoint(@Nullable JsonNode input, List<ResumeState> snapshots) {
+
 	}
 
 }

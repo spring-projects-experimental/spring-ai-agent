@@ -38,6 +38,7 @@ import org.springframework.core.ParameterizedTypeReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 /**
  * Tests for {@link AbstractAgent} and {@link AbstractAgentBuilder}.
@@ -177,17 +178,57 @@ class AbstractAgentTests {
 
 	@Test
 	void resumeResult() {
-		EchoAgent agent = EchoAgent.builder().askConfirmation().build();
+		EchoAgent agent = EchoAgent.builder().askConfirmation().enable(new InMemoryResumeFeature()).build();
 		RunIdentification runId = RunIdentification.random();
 
 		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("hello", runId))
 			.satisfies(ex -> assertThat(ex.getPayload()).isEqualTo("Confirm?"));
-		assertThat(agent.resumeResult("hello", runId, "yes").output()).isEqualTo("hello (yes)");
+		assertThat(agent.resumeResult(runId, "yes").output()).isEqualTo("hello (yes)");
+	}
+
+	@Test
+	void resumeResultWithoutResumeHookFails() {
+		EchoAgent agent = EchoAgent.builder().askConfirmation().build();
+		RunIdentification runId = RunIdentification.random();
+
+		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("hello", runId));
+		assertThatIllegalStateException().isThrownBy(() -> agent.resumeResult(runId, "yes"))
+			.withMessageContaining("CheckpointerFeature");
+	}
+
+	@Test
+	void resumeResultOfAnUnknownRunFails() {
+		EchoAgent agent = EchoAgent.builder().askConfirmation().enable(new InMemoryResumeFeature()).build();
+
+		assertThatIllegalStateException().isThrownBy(() -> agent.resumeResult(RunIdentification.random(), "yes"))
+			.withMessageContaining("no interruption to resume");
+	}
+
+	@Test
+	void resumeResultOfACompletedRunFails() {
+		EchoAgent agent = EchoAgent.builder().askConfirmation().enable(new InMemoryResumeFeature()).build();
+		RunIdentification runId = RunIdentification.random();
+
+		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("hello", runId));
+		assertThat(agent.resumeResult(runId, "yes").output()).isEqualTo("hello (yes)");
+		assertThatIllegalStateException().isThrownBy(() -> agent.resumeResult(runId, "yes"))
+			.withMessageContaining("no interruption to resume");
+	}
+
+	@Test
+	void resumeRunWithoutResumeHookFails() throws Exception {
+		EchoAgent agent = EchoAgent.builder().askConfirmation().build();
+
+		try (AgentRun<String, String> run = agent.run("hello", RunIdentification.random(), false)) {
+			drain(run.events());
+			assertThatIllegalStateException().isThrownBy(() -> run.resume("yes"))
+				.withMessageContaining("CheckpointerFeature");
+		}
 	}
 
 	@Test
 	void resumeRun() throws Exception {
-		EchoAgent agent = EchoAgent.builder().askConfirmation().build();
+		EchoAgent agent = EchoAgent.builder().askConfirmation().enable(new InMemoryResumeFeature()).build();
 
 		List<AgentEvent> events = new ArrayList<>();
 		try (AgentRun<String, String> run = agent.run("hello", RunIdentification.random(), false)) {

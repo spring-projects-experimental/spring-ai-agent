@@ -20,13 +20,14 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JsonNode;
 
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunIdentification;
 
 /**
- * A {@link Checkpointer} that keeps the latest snapshot of each run in memory, until it
- * is {@link #delete(RunIdentification) deleted}.
+ * A {@link Checkpointer} that keeps the latest snapshot and the input of each run in
+ * memory, until they are {@link #delete(RunIdentification) deleted}.
  * <p>
  * Its snapshots do not survive a JVM restart, so it is meant for tests, not for
  * production.
@@ -39,6 +40,8 @@ public class InMemoryCheckpointer implements Checkpointer {
 
 	private final Map<RunIdentification, ResumeState> snapshots = new ConcurrentHashMap<>();
 
+	private final Map<RunIdentification, JsonNode> inputs = new ConcurrentHashMap<>();
+
 	@Override
 	public void save(RunIdentification runId, ResumeState snapshot) {
 		this.snapshots.put(runId, snapshot);
@@ -50,8 +53,19 @@ public class InMemoryCheckpointer implements Checkpointer {
 	}
 
 	@Override
+	public void saveInput(RunIdentification runId, JsonNode input) {
+		this.inputs.put(runId, input);
+	}
+
+	@Override
+	public @Nullable JsonNode getInput(RunIdentification runId) {
+		return this.inputs.get(runId);
+	}
+
+	@Override
 	public void delete(RunIdentification runId) {
 		this.snapshots.remove(runId);
+		this.inputs.remove(runId);
 	}
 
 }

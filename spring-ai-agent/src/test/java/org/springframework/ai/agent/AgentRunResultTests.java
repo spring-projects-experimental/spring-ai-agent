@@ -135,11 +135,12 @@ class AgentRunResultTests {
 				.inputType(String.class)
 				.outputType(String.class)
 				.build(g -> g.edge(g.start, approve).edge(approve, contribute).edge(contribute, g.end)))
+			.enable(new InMemoryResumeFeature())
 			.build();
 		RunIdentification runId = RunIdentification.random();
 		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("draft", runId));
 
-		AgentRunResult<String> result = agent.resumeResult("draft", runId, "yes");
+		AgentRunResult<String> result = agent.resumeResult(runId, "yes");
 
 		assertThat(result.runId()).isEqualTo(runId);
 		assertThat(result.output()).isEqualTo("yes");

@@ -25,6 +25,8 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunIdentification;
@@ -104,6 +106,43 @@ class FileCheckpointerTests {
 		assertThat(checkpointer.getLatestSnapshot(runId)).isNull();
 		assertThat(checkpointer.getLatestSnapshot(otherRunId)).extracting(ResumeState::getName).isEqualTo("other");
 		assertThat(filesIn(dir)).hasSize(1);
+	}
+
+	@Test
+	void savesTheInputAlongWithTheSnapshots(@TempDir Path dir) {
+		FileCheckpointer checkpointer = new FileCheckpointer(dir.toFile());
+		RunIdentification runId = RunIdentification.random();
+		JsonNode input = JsonMapper.builder().build().readTree("{\"city\":\"Paris\"}");
+
+		checkpointer.save(runId, snapshot("first"));
+		checkpointer.saveInput(runId, input);
+		checkpointer.save(runId, snapshot("second"));
+
+		assertThat(checkpointer.getInput(runId)).isEqualTo(input);
+		assertThat(checkpointer.getLatestSnapshot(runId)).extracting(ResumeState::getName).isEqualTo("second");
+		assertThat(new FileCheckpointer(dir.toFile()).getInput(runId)).isEqualTo(input);
+	}
+
+	@Test
+	void returnsNoInputIfNoneWasSaved(@TempDir Path dir) throws IOException {
+		FileCheckpointer checkpointer = new FileCheckpointer(dir.toFile());
+		RunIdentification runId = RunIdentification.random();
+
+		assertThat(checkpointer.getInput(runId)).isNull();
+		checkpointer.save(runId, snapshot("first"));
+		assertThat(checkpointer.getInput(runId)).isNull();
+	}
+
+	@Test
+	void deletesTheInputOfARun(@TempDir Path dir) throws IOException {
+		FileCheckpointer checkpointer = new FileCheckpointer(dir.toFile());
+		RunIdentification runId = RunIdentification.random();
+		checkpointer.saveInput(runId, JsonMapper.builder().build().readTree("\"hello\""));
+
+		checkpointer.delete(runId);
+
+		assertThat(checkpointer.getInput(runId)).isNull();
+		assertThat(filesIn(dir)).isEmpty();
 	}
 
 	private static ResumeState snapshot(String name) {

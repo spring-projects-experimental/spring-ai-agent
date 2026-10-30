@@ -78,9 +78,9 @@ import org.springframework.util.Assert;
  * <p>
  * An {@link org.springframework.ai.agent.InteractionRequiredException} thrown by a tool
  * or a {@link org.springframework.ai.agent.tools.ToolCallInterceptor tool call
- * interceptor} interrupts the run. On resume, the turn restarts after its last completed
- * round with a durability feature, from the start otherwise, and the interrupting tool
- * call gets the resume value from
+ * interceptor} interrupts the run. On resume, which requires a durability feature, the
+ * turn restarts after its last completed round, and the interrupting tool call gets the
+ * resume value from
  * {@link ExecutionContext#consumeResumeValue(ParameterizedTypeReference)} if the model
  * asks for it again.
  * <p>

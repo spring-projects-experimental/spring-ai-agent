@@ -17,13 +17,14 @@
 package org.springframework.ai.agent.checkpointer;
 
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JsonNode;
 
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunIdentification;
 
 /**
- * Store and retrieve the {@link ResumeState} snapshots of agent runs, see
- * {@link CheckpointerFeature}.
+ * Store and retrieve the {@link ResumeState} snapshots of agent runs, and the input of
+ * the interrupted ones, see {@link CheckpointerFeature}.
  *
  * @author Eric Bottard
  * @author Sebastien Deleuze
@@ -47,8 +48,21 @@ public interface Checkpointer {
 	@Nullable ResumeState getLatestSnapshot(RunIdentification runId);
 
 	/**
-	 * Delete the snapshots of a given {@link RunIdentification#runId()}, if any, for
-	 * example once the run completed, so that running it again starts from scratch.
+	 * Save the serialized input of an interrupted run, for a given
+	 * {@link RunIdentification#runId()}, replacing the previous one if any.
+	 */
+	void saveInput(RunIdentification runId, JsonNode input);
+
+	/**
+	 * Retrieve the serialized input saved for a given {@link RunIdentification#runId()},
+	 * or {@code null} if none was saved.
+	 */
+	@Nullable JsonNode getInput(RunIdentification runId);
+
+	/**
+	 * Delete the snapshots and the input of a given {@link RunIdentification#runId()}, if
+	 * any, for example once the run completed, so that running it again starts from
+	 * scratch.
 	 */
 	void delete(RunIdentification runId);
 

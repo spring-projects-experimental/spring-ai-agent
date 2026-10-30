@@ -16,10 +16,12 @@
 
 package org.springframework.ai.agent;
 
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JsonNode;
 
 import org.springframework.ai.agent.RunEvent.RunCompletedEvent;
 import org.springframework.ai.agent.RunEvent.RunFailedEvent;
@@ -53,11 +55,13 @@ import org.springframework.ai.agent.RunEvent.RunStartedEvent;
  * failure, not an interruption. When a run hook or the initialization fails, the root
  * context given to {@link RunHook#onRunFailure} may lack the attributes of the agent and
  * its resume value.</li>
- * <li>An {@link InteractionRequiredException} thrown by the agent interrupts the run:
- * {@link RunHook#onRunInterruption} is invoked, then {@link RunInterruptedEvent} is
- * published and the interruption is thrown. If a hook throws, the run fails with that
- * exception instead, wrapped like any failure, the interruption being added as suppressed
- * to the failure.</li>
+ * <li>An {@link InteractionRequiredException} thrown by the agent interrupts the run: the
+ * input of the run is serialized and given to {@link ResumeHook#saveInput}, if the
+ * features of the run installed resume hooks, then {@link RunHook#onRunInterruption} is
+ * invoked, then {@link RunInterruptedEvent} is published and the interruption is thrown.
+ * If the serialization or a hook throws, the run fails with that exception instead,
+ * wrapped like any failure, the interruption being added as suppressed to the
+ * failure.</li>
  * <li>When the run is cancelled, typically because the consumer of its stream closed it,
  * no {@link RunFailedEvent} is published, since nobody would receive it.</li>
  * </ul>
@@ -82,7 +86,8 @@ public final class RunLifecycle {
 	 * Execute a top-level run, or one of its resumptions, on its root context.
 	 * @param context the root context of the run
 	 * @param input the input of the agent, published with the
-	 * {@link AgentLifecycleEvent.AgentStartedEvent}
+	 * {@link AgentLifecycleEvent.AgentStartedEvent}, and saved by the {@link ResumeHook
+	 * resume hooks} when the run is interrupted
 	 * @param initialize the initialization of the root context, after the
 	 * {@link RunHook#onRunStart} hooks, so that the attributes of the agent can derive
 	 * their value from the ones set by the features of the run, like the ones of a nested
@@ -109,7 +114,7 @@ public final class RunLifecycle {
 			output = AgentLifecycle.invoke(context, input, body);
 		}
 		catch (InteractionRequiredException ex) {
-			throw interrupt(context, hooks, ex);
+			throw interrupt(context, input, hooks, ex);
 		}
 		catch (RuntimeException ex) {
 			throw fail(context, hooks, ex, null);
@@ -125,9 +130,14 @@ public final class RunLifecycle {
 		return result;
 	}
 
-	private static RuntimeException interrupt(ExecutionContext context, LifecycleHooks<RunHook> hooks,
+	private static RuntimeException interrupt(ExecutionContext context, Object input, LifecycleHooks<RunHook> hooks,
 			InteractionRequiredException interruption) {
 		try {
+			List<ResumeHook> resumeHooks = context.getPipeline().hooks(ResumeHook.class);
+			if (!resumeHooks.isEmpty()) {
+				JsonNode serializedInput = context.getJsonMapper().valueToTree(input);
+				resumeHooks.forEach(hook -> hook.saveInput(serializedInput, context));
+			}
 			hooks.end(hook -> hook.onRunInterruption(interruption, context));
 		}
 		catch (RuntimeException ex) {

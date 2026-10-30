@@ -21,7 +21,7 @@
 ```java
 AgentRunResult<O> result(I input);                                              // blocking, also with a RunIdentification
 AgentRun<I, O> run(I input);                                                    // streamed, see Streaming
-<R> AgentRunResult<O> resumeResult(I input, RunIdentification runId, R value);  // resume an interrupted run
+<R> AgentRunResult<O> resumeResult(RunIdentification runId, R value);  // resume an interrupted run, requires CheckpointerFeature
 AgentRunResult<O> nestedResult(I input, ExecutionContext parent, String name, ExecutionContextPropagation propagation);  // as a sub agent
 ```
 
@@ -156,7 +156,7 @@ A feature can implement the interfaces it needs and install itself, like `Checkp
 | Feature | Extension points |
 | --- | --- |
 | `SessionFeature` | `RunHook#onRunStart` restores the conversation of the session, and a `ConversationInterceptor` appends the new messages to it, compacting it if configured |
-| `CheckpointerFeature` | `RunHook#onRunStart` restores the latest checkpoint, a `NodeInterceptor` saves one after each node, `TurnHook#onTurnProgress` one after each tool round of a `ChatClientAgent`, and `RunHook#onRunCompletion` deletes them |
+| `CheckpointerFeature` | `RunHook#onRunStart` restores the latest checkpoint, a `NodeInterceptor` saves one after each node, `TurnHook#onTurnProgress` one after each tool round of a `ChatClientAgent`, `ResumeHook#saveInput` saves the input of an interrupted run for `ResumeHook#loadInput` to restore it on resume, and `RunHook#onRunCompletion` deletes them |
 
 **Events** are immutable records implementing `AgentEvent`, an open interface, carrying the `path()` of their context, published once with `context.getPipeline().publish(event)`. Each listener interface routes the events of its concern to its methods with `instanceof` checks, so a concern added by another module follows the same pattern without changing the core.
 
@@ -177,12 +177,13 @@ Hooks get the `ExecutionContext`, which they can change, like setting an attribu
 
 | Scope | Hooks | Listeners |
 | --- | --- | --- |
-| Top-level agent | `RunHook` | `RunListener` |
+| Top-level agent | `RunHook`, `ResumeHook` | `RunListener` |
 | Every agent | `AgentLifecycleHook` | `AgentLifecycleListener` |
 | Sub agents only | `AgentLifecycleHook` checking `context.isNested()` | `AgentLifecycleListener` checking `event.isNested()` |
 
 - **`RunHook`** (`onRunStart`, `onRunCompletion`, `onRunFailure`, `onRunInterruption`) is invoked by `RunLifecycle` on the root context, each resumption included. **`AgentLifecycleHook`** (`onAgentStart`, ...) is invoked by `AgentLifecycle` for every agent invocation. A subgraph is part of the same agent: its child context is not nested.
 - **Exactly one terminal callback** is invoked on each hook whose start callback returned normally, so a hook releasing what it set up must do it in all three. A hook whose start callback throws must clean up itself.
+- **`ResumeHook`** (`saveInput`, `loadInput`) persists the input of an interrupted run: `RunLifecycle` serializes the input and invokes `saveInput` before the `onRunInterruption` hooks, and `AbstractAgent` loads and decodes it with `loadInput` to resume. Resuming requires exactly one.
 - **`TurnHook#onTurnProgress(step, context)`** is invoked by the `CheckpointAdvisor` of a `ChatClientAgent` after each round of its tool loop, before the `TurnProgressedEvent`, at any nesting level.
 
 ### Lifecycles
@@ -192,7 +193,7 @@ Hooks get the `ExecutionContext`, which they can change, like setting an attribu
 A run ends with exactly one terminal event:
 
 - **Failure**: a `RuntimeException` is wrapped in a `RunException`, unless it is already one of this run, the `onRunFailure` hooks run, then the `RunFailedEvent` is published. An `InteractionRequiredException` thrown by a hook is a failure, not an interruption.
-- **Interruption**: an `InteractionRequiredException` thrown by the agent runs the `onRunInterruption` hooks, publishes the `RunInterruptedEvent` and is thrown as is, through each enclosing agent.
+- **Interruption**: an `InteractionRequiredException` thrown by the agent saves the input with the `ResumeHook`s, if any, runs the `onRunInterruption` hooks, publishes the `RunInterruptedEvent` and is thrown as is, through each enclosing agent.
 - **Cancellation**: a run closed by the consumer of its stream publishes no `RunFailedEvent`, since nobody would receive it. An `Error` propagates without hooks nor events.
 
 ### Listeners
@@ -211,9 +212,9 @@ Interceptors wrap an operation: they can change its arguments, proceed zero, one
 
 ## Durability and human in the loop
 
-- **`CheckpointerFeature`** saves a checkpoint after each node and each turn progress, with an `InMemoryCheckpointer` or a `FileCheckpointer`. Running the same `RunIdentification` again after a crash resumes after the last completed step, inside nested graphs and agents included. The checkpoints of a run are deleted once it completes. For a `ChatClientAgent`, the `CheckpointAdvisor` appends each completed tool round to the conversation and reports a turn progress, so the tools of previous rounds are not executed again.
+- **`CheckpointerFeature`** saves a checkpoint after each node and each turn progress, with an `InMemoryCheckpointer` or a `FileCheckpointer`. Running the same `RunIdentification` again after a crash resumes after the last completed step, inside nested graphs and agents included. The checkpoints of a run are deleted once it completes. When the run is interrupted, it also saves its input, through the `ResumeHook` SPI used by `AbstractAgent` and `RunLifecycle`. For a `ChatClientAgent`, the `CheckpointAdvisor` appends each completed tool round to the conversation and reports a turn progress, so the tools of previous rounds are not executed again.
 - **How a run resumes**: a checkpoint is a chain of `ResumeState`s, one per nesting level on the path of the resume point, each with the step to resume and the conversation, storage and usage of its level. Each nested or child context takes the pending state over from its parent, so an agent nested at any depth resumes where it left off. A `NodeResumeState` adds the output of the node to resume after, decoded with its declared type.
-- **Human in the loop**: `AgentNodes.interrupt(..)`, or a tool throwing an `InteractionRequiredException`, pauses the run with a question. `result(..)` throws the exception, and a streamed run ends with a `RunInterruptedEvent`. `resumeResult(..)` or `AgentRun#resume(value)` resumes it with the answer, even with an agent built again after a restart.
+- **Human in the loop**: `AgentNodes.interrupt(..)`, or a tool throwing an `InteractionRequiredException`, pauses the run with a question. `result(..)` throws the exception, and a streamed run ends with a `RunInterruptedEvent`. `resumeResult(runId, value)` or `AgentRun#resume(value)` resumes it with the answer, even with an agent built again after a restart. Resuming requires a feature with a `ResumeHook`, like `CheckpointerFeature`: it restores the input of the run, so the caller does not provide it again, and the state the run resumes from, so each answer reaches the step that asked for it, even with consecutive interruptions. Resuming without such a feature, or a run that has nothing to resume, throws an `IllegalStateException`. The input of a resumable run must therefore be serializable to JSON.
 - **Conversation memory**: the `SessionFeature` keeps the main conversation in a `SessionService`, keyed by the session id, optionally compacted.
 - **Iteration budget**: the `GraphWalker.MAX_ITERATIONS` attribute bounds the node executions of an agent, nested graphs and sub agents included, to 10 by default. A sub agent can set its own budget, with its builder or, taking precedence, its propagation, but not raise the ones of the agents it runs in: a node execution counts against the budget of every agent it runs in, and executes only while each count is below its budget. The count of an agent is in the storage of its root or nested context, so it is restored on resume.
 
@@ -227,7 +228,7 @@ Interceptors wrap an operation: they can change its arguments, proceed zero, one
 | Runs on | The caller's thread | A producer thread owned by the run, virtual on Java 21+ |
 | Model responses | Whole | Streamed as deltas, unless `run(input, runId, false)` |
 | Interruption | Throws `InteractionRequiredException` | Ends with a `RunInterruptedEvent` |
-| Resume | `resumeResult(..)` | `AgentRun#resume(value)`, a new `AgentRun` with the same run id and input |
+| Resume (requires `CheckpointerFeature`) | `resumeResult(runId, value)` | `AgentRun#resume(value)`, a new `AgentRun` with the same run id and the restored input |
 
 ```java
 try (AgentRun<String, String> run = agent.run("Weather in Paris?")) {
@@ -269,7 +270,7 @@ Use an attribute for a value given to the run rather than produced by it, comput
 ## Known limitations
 
 - **Agents as tools.** The context of a sub agent exposed as a tool is named after the tool, which is not unique when the model calls it more than once in a run, so resuming from a checkpoint taken inside it fails.
-- **`ChatClientAgent` checkpoints** require the conversation history of the `ToolCallingAdvisor`, enabled by default, which the advisors between it and the `CheckpointAdvisor` must not rewrite. The `ChatOptions` of a `Prompt` input are not restored on resume.
+- **`ChatClientAgent` checkpoints** require the conversation history of the `ToolCallingAdvisor`, enabled by default, which the advisors between it and the `CheckpointAdvisor` must not rewrite. The `ChatOptions` of a `Prompt` input are not restored on resume, nor when the input of an interrupted run is restored.
 - **Tool call limit.** When the tool call limit of the client ends the tool loop of a `ChatClientAgent`, the last tool round, whose tool calls may lack a response, is not appended to the conversation, only the reply reporting the limit.
 - **Threads.** `run(..)` runs the agent on a producer thread, so the `ThreadLocal`s of the caller are not propagated: code that must run on the caller's thread must use `result(..)`, without listeners, which always run on their own threads.
 - **Streaming.** A custom `ModelAccessor` must implement `stream(..)`, or be used with `run(input, runId, false)`.

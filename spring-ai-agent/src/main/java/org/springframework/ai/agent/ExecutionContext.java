@@ -86,7 +86,7 @@ public class ExecutionContext {
 	 */
 	public static final String KEY = "spring-ai-agent-execution-context";
 
-	private static final JsonMapper JSON_MAPPER = JsonMapper.builder().addModule(new MessageModule()).build();
+	static final JsonMapper JSON_MAPPER = JsonMapper.builder().addModule(new MessageModule()).build();
 
 	private final SerializableStorage storage = new SerializableStorage(JSON_MAPPER);
 

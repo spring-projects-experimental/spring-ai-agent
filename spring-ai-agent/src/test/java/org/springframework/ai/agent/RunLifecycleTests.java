@@ -27,6 +27,7 @@ import java.util.function.Predicate;
 import io.spring.streamsource.Sink;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 
 import org.springframework.ai.agent.RunEvent.RunCompletedEvent;
 import org.springframework.ai.agent.RunEvent.RunFailedEvent;
@@ -237,6 +238,56 @@ class RunLifecycleTests {
 		assertThat(this.log).containsExactly("a:onRunStart", "b:onRunStart", "RunStartedEvent", "a:onAgentStart",
 				"b:onAgentStart", "AgentStartedEvent", "a:onAgentInterruption", "b:onAgentInterruption",
 				"AgentInterruptedEvent", "a:onRunInterruption", "b:onRunFailure", "RunFailedEvent");
+		assertThat(context.failed()).isSameAs(thrown);
+	}
+
+	@Test
+	void inputIsSavedBeforeTheRunHooksOnInterruption() {
+		List<JsonNode> saved = new ArrayList<>();
+		RecordingContext context = context(pipeline(new RecordingHook("a"), new RecordingResumeHook(saved, null)));
+		InteractionRequiredException interruption = new InteractionRequiredException("question", context.getRunId(),
+				"node");
+
+		Throwable thrown = catchThrowable(() -> RunLifecycle.execute(context, new Draft("hello"), ctx -> {
+		}, ctx -> {
+			throw interruption;
+		}));
+
+		assertThat(thrown).isSameAs(interruption);
+		assertThat(saved).singleElement()
+			.satisfies(input -> assertThat(input.get("text").asString()).isEqualTo("hello"));
+		assertThat(this.log).containsExactly("a:onRunStart", "RunStartedEvent", "a:onAgentStart", "AgentStartedEvent",
+				"a:onAgentInterruption", "AgentInterruptedEvent", "saveInput", "a:onRunInterruption",
+				"RunInterruptedEvent");
+	}
+
+	@Test
+	void inputIsNotSavedOnCompletion() {
+		List<JsonNode> saved = new ArrayList<>();
+		RecordingContext context = context(pipeline(new RecordingResumeHook(saved, null)));
+
+		RunLifecycle.execute(context, new Draft("hello"), ctx -> {
+		}, ctx -> "done");
+
+		assertThat(saved).isEmpty();
+	}
+
+	@Test
+	void failureOfAResumeHookOnInterruption() {
+		RecordingContext context = context(pipeline(new RecordingHook("a"),
+				new RecordingResumeHook(new ArrayList<>(), new IllegalStateException("saveInput"))));
+		InteractionRequiredException interruption = new InteractionRequiredException("question", context.getRunId(),
+				"node");
+
+		Throwable thrown = catchThrowable(() -> RunLifecycle.execute(context, new Draft("hello"), ctx -> {
+		}, ctx -> {
+			throw interruption;
+		}));
+
+		assertThat(thrown).isInstanceOf(RunException.class).cause().hasMessage("saveInput");
+		assertThat(thrown.getSuppressed()).containsExactly(interruption);
+		assertThat(this.log).containsExactly("a:onRunStart", "RunStartedEvent", "a:onAgentStart", "AgentStartedEvent",
+				"a:onAgentInterruption", "AgentInterruptedEvent", "saveInput", "a:onRunFailure", "RunFailedEvent");
 		assertThat(context.failed()).isSameAs(thrown);
 	}
 
@@ -518,6 +569,39 @@ class RunLifecycleTests {
 
 		@Override
 		public void completeExceptionally(Throwable failure) {
+		}
+
+	}
+
+	private record Draft(String text) {
+	}
+
+	/**
+	 * A resume hook recording the inputs it saves, optionally failing.
+	 */
+	private final class RecordingResumeHook implements ResumeHook {
+
+		private final List<JsonNode> saved;
+
+		private final @Nullable RuntimeException failure;
+
+		RecordingResumeHook(List<JsonNode> saved, @Nullable RuntimeException failure) {
+			this.saved = saved;
+			this.failure = failure;
+		}
+
+		@Override
+		public void saveInput(JsonNode input, ExecutionContext context) {
+			RunLifecycleTests.this.log.add("saveInput");
+			if (this.failure != null) {
+				throw this.failure;
+			}
+			this.saved.add(input);
+		}
+
+		@Override
+		public @Nullable JsonNode loadInput(RunIdentification runId) {
+			return null;
 		}
 
 	}

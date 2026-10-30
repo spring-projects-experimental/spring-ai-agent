@@ -39,6 +39,7 @@ import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.ExecutionContextPropagation;
 import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.RunException;
+import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.agent.ScriptedChatModel;
 import org.springframework.ai.agent.WeatherTools;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
@@ -66,6 +67,7 @@ import org.springframework.core.ParameterizedTypeReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 /**
  * @author Eric Bottard
@@ -341,8 +343,85 @@ class CheckpointerFeatureTests {
 			.actual();
 		assertThat(executed.getAndSet(false)).isTrue();
 		assertThat(e.getPayload().toString()).contains("String");
-		assertThat(agent.resumeResult("hello", e.getRunId(), 18).output()).isEqualTo(18);
+		assertThat(agent.resumeResult(e.getRunId(), 18).output()).isEqualTo(18);
 		assertThat(executed.get()).isFalse();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "memory", "file" })
+	void resumesConsecutiveInterruptsEachWithItsOwnAnswer(String kind, @TempDir File dir) {
+		Checkpointer checkpointer = (kind.equals("file") ? new FileCheckpointer(dir) : new InMemoryCheckpointer());
+		Node<String, String> first = AgentNodes.interrupt("first", String.class, String.class,
+				s -> "Approve " + s + "?");
+		Node<String, String> second = AgentNodes.interrupt("second", String.class, String.class,
+				s -> "Confirm " + s + "?");
+		Graph<String, String> graph = Graph.builder()
+			.inputType(String.class)
+			.outputType(String.class)
+			.build(g -> g.edge(g.start, first).edge(first, second).edge(second, g.end));
+		// A new agent for each resumption, as after a restart of the application
+		Supplier<Agent<String, String>> agents = () -> GraphAgent.builder(graph)
+			.enable(new CheckpointerFeature(checkpointer))
+			.build();
+
+		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agents.get().result("draft"))
+			.actual();
+		assertThat(e.getPath()).isEqualTo("first");
+		assertThat(e.getPayload()).isEqualTo("Approve draft?");
+		assertThat(checkpointer.getInput(e.getRunId())).isNotNull();
+
+		InteractionRequiredException e2 = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agents.get().resumeResult(e.getRunId(), "approved"))
+			.actual();
+		assertThat(e2.getRunId()).isEqualTo(e.getRunId());
+		assertThat(e2.getPath()).isEqualTo("second");
+		assertThat(e2.getPayload()).isEqualTo("Confirm approved?");
+
+		assertThat(agents.get().resumeResult(e.getRunId(), "confirmed").output()).isEqualTo("confirmed");
+		assertThat(checkpointer.getLatestSnapshot(e.getRunId())).isNull();
+		assertThat(checkpointer.getInput(e.getRunId())).isNull();
+		assertThatIllegalStateException().isThrownBy(() -> agents.get().resumeResult(e.getRunId(), "confirmed"))
+			.withMessageContaining("no interruption to resume");
+	}
+
+	@Test
+	void resumeRestoresTheInputOfTheRun() {
+		List<Person> inputs = new CopyOnWriteArrayList<>();
+		Node<Person, String> greet = AgentNodes.builder("greet")
+			.inputType(Person.class)
+			.outputType(String.class)
+			.action((person, ctx) -> {
+				inputs.add(person);
+				String greeting = ctx.consumeResumeValue(ParameterizedTypeReference.forType(String.class));
+				if (greeting == null) {
+					throw new InteractionRequiredException("Greeting?", ctx.getRunId(), ctx.getPath() + "greet");
+				}
+				return greeting + " " + person.firstName();
+			})
+			.build();
+		Agent<Person, String> agent = GraphAgent.builder(Graph.sequence(greet).build())
+			.enable(new CheckpointerFeature())
+			.build();
+
+		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result(new Person("John", "Doe")))
+			.actual();
+
+		assertThat(agent.resumeResult(e.getRunId(), "Hello").output()).isEqualTo("Hello John");
+		assertThat(inputs).containsExactly(new Person("John", "Doe"), new Person("John", "Doe"));
+	}
+
+	@Test
+	void resumeOfARunNeverInterruptedFails() {
+		Agent<Integer, Integer> agent = GraphAgent.builder(Graph.sequence(step("inc", n -> n + 1)).build())
+			.enable(new CheckpointerFeature())
+			.build();
+		RunIdentification runId = RunIdentification.random();
+
+		assertThat(agent.result(1, runId).output()).isEqualTo(2);
+		assertThatIllegalStateException().isThrownBy(() -> agent.resumeResult(runId, 1))
+			.withMessageContaining("no interruption to resume");
 	}
 
 	@Test
@@ -378,7 +457,7 @@ class CheckpointerFeatureTests {
 			.isThrownBy(() -> agent.result("hello").output())
 			.actual();
 		assertThat(executed.getAndSet(false)).isTrue();
-		assertThat(agent.resumeResult("hello", e.getRunId(), 18).output()).isEqualTo(18);
+		assertThat(agent.resumeResult(e.getRunId(), 18).output()).isEqualTo(18);
 		assertThat(executed.get()).isFalse();
 	}
 
@@ -414,7 +493,7 @@ class CheckpointerFeatureTests {
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
 			.isThrownBy(() -> agent.result("hello").output())
 			.actual();
-		assertThat(agent.resumeResult("hello", e.getRunId(), 18).output()).isEqualTo(18);
+		assertThat(agent.resumeResult(e.getRunId(), 18).output()).isEqualTo(18);
 		assertThat(executed).hasValue(1);
 	}
 
@@ -668,16 +747,17 @@ class CheckpointerFeatureTests {
 			.actual();
 		assertThat(e.getPayload()).isEqualTo("Approve getWeather?");
 		assertThat(weatherTools.invocations).hasValue(0);
+		assertThat(checkpointer.getInput(e.getRunId())).isNotNull();
 
 		// Resume: the tool calls requested by the model are restored from the checkpoint
-		assertThat(agent.resumeResult("Weather in Paris?", e.getRunId(), "approved").output())
-			.isEqualTo("Sunny in Paris");
+		assertThat(agent.resumeResult(e.getRunId(), "approved").output()).isEqualTo("Sunny in Paris");
 		assertThat(approvals).containsExactly("approved");
 		assertThat(weatherTools.invocations).hasValue(1);
 		assertThat(chatModel.getPrompts()).hasSize(2);
 		assertThat(chatModel.lastPrompt().getInstructions()).extracting(Message::getMessageType)
 			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL);
 		assertThat(checkpointer.getLatestSnapshot(e.getRunId())).isNull();
+		assertThat(checkpointer.getInput(e.getRunId())).isNull();
 	}
 
 	@Test

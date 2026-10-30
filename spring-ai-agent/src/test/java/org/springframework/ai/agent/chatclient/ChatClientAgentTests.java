@@ -36,6 +36,7 @@ import org.springframework.ai.agent.AgentListener;
 import org.springframework.ai.agent.AgentRunResult;
 import org.springframework.ai.agent.ExecutionPipeline;
 import org.springframework.ai.agent.Feature;
+import org.springframework.ai.agent.InMemoryResumeFeature;
 import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.RunEvent.RunCompletedEvent;
 import org.springframework.ai.agent.RunEvent.RunFailedEvent;
@@ -330,13 +331,16 @@ class ChatClientAgentTests {
 			.reply("Sunny in Paris");
 		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build();
 		List<String> approvals = new CopyOnWriteArrayList<>();
-		Agent<String, String> agent = ChatClientAgent.builder(chatClient).interceptor(approval(approvals)).build();
+		Agent<String, String> agent = ChatClientAgent.builder(chatClient)
+			.interceptor(approval(approvals))
+			.enable(new InMemoryResumeFeature())
+			.build();
 		RunIdentification runId = RunIdentification.random();
 
 		assertThatExceptionOfType(InteractionRequiredException.class)
 			.isThrownBy(() -> agent.result("Weather in Paris?", runId))
 			.satisfies(ex -> assertThat(ex.getPayload()).isEqualTo("Approve getWeather?"));
-		assertThat(agent.resumeResult("Weather in Paris?", runId, "approved").output()).isEqualTo("Sunny in Paris");
+		assertThat(agent.resumeResult(runId, "approved").output()).isEqualTo("Sunny in Paris");
 		assertThat(approvals).containsExactly("approved");
 	}
 
@@ -349,12 +353,13 @@ class ChatClientAgentTests {
 		List<String> approvals = new CopyOnWriteArrayList<>();
 		Agent<String, String> weather = ChatClientAgent.builder(chatClient).interceptor(approval(approvals)).build();
 		Agent<String, String> agent = GraphAgent.builder(Graph.sequence(AgentNodes.agent("weather", weather)).build())
+			.enable(new InMemoryResumeFeature())
 			.build();
 		RunIdentification runId = RunIdentification.random();
 
 		assertThatExceptionOfType(InteractionRequiredException.class)
 			.isThrownBy(() -> agent.result("Weather in Paris?", runId));
-		assertThat(agent.resumeResult("Weather in Paris?", runId, "approved").output()).isEqualTo("Sunny in Paris");
+		assertThat(agent.resumeResult(runId, "approved").output()).isEqualTo("Sunny in Paris");
 		assertThat(approvals).containsExactly("approved");
 	}
 

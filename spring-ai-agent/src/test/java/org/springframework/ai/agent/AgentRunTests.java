@@ -232,7 +232,7 @@ class AgentRunTests {
 				throw thrown.get();
 			})
 			.build();
-		Agent<String, String> agent = GraphAgent.builder(graph(ask)).build();
+		Agent<String, String> agent = GraphAgent.builder(graph(ask)).enable(new InMemoryResumeFeature()).build();
 
 		try (AgentRun<String, String> run = agent.run("draft")) {
 			assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> consume(run, view))
@@ -293,9 +293,9 @@ class AgentRunTests {
 			assertThat(events).map(AgentRunTests::describe)
 				.containsExactly("RunStarted", "AgentStarted", "NodeStarted approve", "NodeCompleted approve",
 						"AgentCompleted yes", "RunCompleted yes");
-			try (AgentRun<String, String> resumed = run.resume("yes")) {
-				assertThat(resumed.output()).isEqualTo("yes");
-			}
+			// The run completed, so there is nothing to resume anymore
+			assertThatIllegalStateException().isThrownBy(() -> run.resume("yes"))
+				.withMessageContaining("no interruption to resume");
 		}
 	}
 
@@ -654,7 +654,7 @@ class AgentRunTests {
 			}
 		}
 		else {
-			assertThat(agent.resumeResult("draft", runId, "yes").output()).isEqualTo("yes");
+			assertThat(agent.resumeResult(runId, "yes").output()).isEqualTo("yes");
 		}
 		assertThat(observed).map(AgentRunTests::describe)
 			.containsExactly("RunStarted", "AgentStarted", "NodeStarted approve", "NodeCompleted approve",
@@ -845,7 +845,7 @@ class AgentRunTests {
 			.inputType(String.class)
 			.outputType(String.class)
 			.build(g -> g.edge(g.start, approve).edge(approve, g.end));
-		return GraphAgent.builder(graph).listener(listener).build();
+		return GraphAgent.builder(graph).listener(listener).enable(new InMemoryResumeFeature()).build();
 	}
 
 	private static Agent<String, String> toolLoopAgent(ScriptedChatModel chatModel) {

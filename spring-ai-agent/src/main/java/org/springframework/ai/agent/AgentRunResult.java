@@ -23,9 +23,8 @@ import org.springframework.ai.chat.metadata.Usage;
 
 /**
  * The result of a run that completed, returned by {@link Agent#result(Object)},
- * {@link Agent#resumeResult(Object, RunIdentification, Object)} and
- * {@link AgentRun#result()}: its output, along with the conversation and the usage of the
- * run.
+ * {@link Agent#resumeResult(RunIdentification, Object)} and {@link AgentRun#result()}:
+ * its output, along with the conversation and the usage of the run.
  * <p>
  * The result of an agent nested in another one, returned by
  * {@link Agent#nestedResult(Object, ExecutionContext, String, ExecutionContextPropagation)},

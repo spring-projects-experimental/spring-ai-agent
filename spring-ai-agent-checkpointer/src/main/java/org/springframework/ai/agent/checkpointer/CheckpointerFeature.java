@@ -19,14 +19,17 @@ package org.springframework.ai.agent.checkpointer;
 import java.util.List;
 import java.util.Map;
 
+import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
 import org.springframework.ai.agent.AttributeKey;
 import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.ExecutionPipeline;
 import org.springframework.ai.agent.Feature;
+import org.springframework.ai.agent.ResumeHook;
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunHook;
+import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.agent.chatclient.TurnHook;
 import org.springframework.ai.agent.graph.NodeInterceptor;
 import org.springframework.ai.agent.graph.NodeResumeState;
@@ -53,6 +56,14 @@ import org.springframework.util.Assert;
  * completes}, its snapshots are deleted, so that running it again starts from scratch,
  * while the ones of a failed or interrupted run are kept to resume it.
  * <p>
+ * When the run is interrupted by an
+ * {@link org.springframework.ai.agent.InteractionRequiredException}, the feature also
+ * {@link #saveInput persists its input}, so that it can be resumed with
+ * {@link org.springframework.ai.agent.Agent#resumeResult(RunIdentification, Object)
+ * resumeResult(runId, value)} or
+ * {@link org.springframework.ai.agent.AgentRun#resume(Object)} without providing the
+ * input again. The input of a resumable run must therefore be serializable to JSON.
+ * <p>
  * The feature must be enabled on the top-level agent of a run: since the {@link RunHook
  * run hooks} of a sub agent are never invoked, it does nothing when enabled on a sub
  * agent only. Only one instance can be enabled on an agent: the run fails otherwise.
@@ -61,7 +72,7 @@ import org.springframework.util.Assert;
  * @author Sebastien Deleuze
  * @author Christian Tzolov
  */
-public class CheckpointerFeature implements Feature, RunHook, TurnHook, NodeInterceptor {
+public class CheckpointerFeature implements Feature, RunHook, ResumeHook, TurnHook, NodeInterceptor {
 
 	/**
 	 * The feature snapshotting the run, set on the root context of each run it restores,
@@ -108,6 +119,18 @@ public class CheckpointerFeature implements Feature, RunHook, TurnHook, NodeInte
 		if (isActive(context)) {
 			this.checkpointer.delete(context.getRunId());
 		}
+	}
+
+	@Override
+	public void saveInput(JsonNode input, ExecutionContext context) {
+		if (isActive(context)) {
+			this.checkpointer.saveInput(context.getRunId(), input);
+		}
+	}
+
+	@Override
+	public @Nullable JsonNode loadInput(RunIdentification runId) {
+		return this.checkpointer.getInput(runId);
 	}
 
 	@Override

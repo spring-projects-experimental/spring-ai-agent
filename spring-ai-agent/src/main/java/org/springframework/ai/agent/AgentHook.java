@@ -22,6 +22,8 @@ package org.springframework.ai.agent;
  * boundary has its own hook interface:
  * <ul>
  * <li>{@link RunHook}: the lifecycle of the run, for the top-level agent only;</li>
+ * <li>{@link ResumeHook}: the persistence of the input of an interrupted run, to resume
+ * it, for the top-level agent only;</li>
  * <li>{@link AgentLifecycleHook}: the lifecycle of every agent invocation, top-level and
  * nested;</li>
  * <li>{@link org.springframework.ai.agent.chatclient.TurnHook TurnHook}: the rounds of

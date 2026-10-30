@@ -18,10 +18,13 @@ package org.springframework.ai.agent;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.util.Assert;
@@ -137,8 +140,8 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 	}
 
 	@Override
-	public <R> AgentRunResult<O> resumeResult(I input, RunIdentification runId, R value) {
-		return invokeObserved(input, runId, value);
+	public <R> AgentRunResult<O> resumeResult(RunIdentification runId, R value) {
+		return invokeObserved(loadInput(runId), runId, value);
 	}
 
 	/**
@@ -171,9 +174,28 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 
 	private <R> AgentRun<I, O> startRun(I input, RunIdentification runIdentification, @Nullable R value,
 			boolean streaming) {
-		return AgentRun.start(resumeValue -> startRun(input, runIdentification, resumeValue, streaming),
+		return AgentRun.start(
+				resumeValue -> startRun(loadInput(runIdentification), runIdentification, resumeValue, streaming),
 				runIdentification, input, streaming, this.pipeline, (runPipeline, modelStreaming) -> doInvoke(input,
 						runIdentification, value, runPipeline, modelStreaming));
+	}
+
+	/**
+	 * Load the input of the interrupted run to resume, persisted by the
+	 * {@link ResumeHook} of the pipeline.
+	 */
+	private I loadInput(RunIdentification runId) {
+		List<ResumeHook> hooks = this.pipeline.hooks(ResumeHook.class);
+		Assert.state(!hooks.isEmpty(), () -> "Resuming run " + runId
+				+ " requires a feature persisting the input of interrupted runs, like CheckpointerFeature");
+		Assert.state(hooks.size() == 1, () -> "Resuming run " + runId
+				+ " requires a single feature persisting the input of interrupted runs, but found " + hooks.size());
+		JsonNode serializedInput = hooks.get(0).loadInput(runId);
+		Assert.state(serializedInput != null, () -> "Run " + runId + " has no interruption to resume");
+		JsonMapper jsonMapper = ExecutionContext.JSON_MAPPER;
+		I input = jsonMapper.treeToValue(serializedInput, jsonMapper.constructType(getInputType().getType()));
+		Assert.state(input != null, () -> "The restored input of run " + runId + " cannot be null");
+		return input;
 	}
 
 	private <R> AgentRunResult<O> invokeObserved(I input, RunIdentification runIdentification, @Nullable R value) {

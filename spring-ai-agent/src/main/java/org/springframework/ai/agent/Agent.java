@@ -46,8 +46,9 @@ import org.springframework.core.retry.RetryTemplate;
  * with the identification of a run that failed with a {@link RunException} resumes it
  * from its last checkpoint if a durability feature is enabled, and a run interrupted by
  * an {@link InteractionRequiredException} (human-in-the-loop) is resumed with
- * {@link #resumeResult(Object, RunIdentification, Object)} or
- * {@link AgentRun#resume(Object)}.</li>
+ * {@link #resumeResult(RunIdentification, Object)} or {@link AgentRun#resume(Object)},
+ * which requires a feature with a {@link ResumeHook}, like
+ * {@code CheckpointerFeature}.</li>
  * </ul>
  * Overloads without a {@link RunIdentification} generate a
  * {@link RunIdentification#random() random} one, so they do not continue a previous
@@ -116,7 +117,7 @@ public interface Agent<I, O> {
 	 * @return the result of the run
 	 * @throws RunException if the run fails
 	 * @throws InteractionRequiredException if the agent requires a human interaction, see
-	 * {@link #resumeResult(Object, RunIdentification, Object)}
+	 * {@link #resumeResult(RunIdentification, Object)}
 	 */
 	AgentRunResult<O> result(I input, RunIdentification runId);
 
@@ -193,12 +194,20 @@ public interface Agent<I, O> {
 	 * Resume a run interrupted by an {@link InteractionRequiredException} on the caller's
 	 * thread, and wait for its {@link AgentRunResult result}. See
 	 * {@link AgentRun#resume(Object)} to resume as a streamed run.
-	 * @param input the input of the interrupted run
+	 * <p>
+	 * Resuming requires a feature with a {@link ResumeHook}, like
+	 * {@code CheckpointerFeature}, which persists the input of the interrupted run and
+	 * the state it resumes from.
 	 * @param runId the identification of the interrupted run
 	 * @param value the value expected to resume, as described by the
 	 * {@link InteractionRequiredException#getPayload() payload} of the interruption
 	 * @return the result of the run
+	 * @throws IllegalStateException if the agent has no feature with a
+	 * {@link ResumeHook}, or if the run has nothing to resume
+	 * @throws RunException if the run fails
+	 * @throws InteractionRequiredException if the agent requires another human
+	 * interaction
 	 */
-	<R> AgentRunResult<O> resumeResult(I input, RunIdentification runId, R value);
+	<R> AgentRunResult<O> resumeResult(RunIdentification runId, R value);
 
 }

@@ -214,14 +214,13 @@ public final class AgentNodes {
 	/**
 	 * A node that interrupts the run with an {@link InteractionRequiredException} whose
 	 * payload is created from its input by {@code fn}, typically a question for a human.
-	 * When the run is {@link Agent#resumeResult(Object, RunIdentification, Object)
-	 * resumed}, the node returns the value to resume with, of type {@code resumeType},
-	 * instead.
+	 * When the run is {@link Agent#resumeResult(RunIdentification, Object) resumed}, the
+	 * node returns the value to resume with, of type {@code resumeType}, instead.
 	 * <p>
-	 * The value is held by the root context of the resumed run, and consumed by the first
-	 * interrupt node that runs, at any nesting depth: it does not depend on the graph
-	 * instance, so a run can be resumed with a graph built again, typically after a
-	 * restart.
+	 * Since the run resumes after the last node that completed, this node is the first
+	 * interrupt node that runs, at any nesting depth, and it consumes the value held by
+	 * the root context of the resumed run: it does not depend on the graph instance, so a
+	 * run can be resumed with a graph built again, typically after a restart.
 	 */
 	public static <I, O> Node<I, O> interrupt(String name, ParameterizedTypeReference<I> inputType,
 			ParameterizedTypeReference<O> resumeType, Function<I, ?> fn) {
