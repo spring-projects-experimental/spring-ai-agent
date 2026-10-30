@@ -51,7 +51,7 @@ class HelloAgentsKotlinTests {
 		val chatModel = ScriptedChatModel().reply("Hello!")
 		val agent: Agent<String, String> = ChatClientAgent.of(ChatClient.create(chatModel))
 
-		assertThat(agent.output("Hi")).isEqualTo("Hello!")
+		assertThat(agent.result("Hi").output()).isEqualTo("Hello!")
 	}
 
 	/**
@@ -76,7 +76,7 @@ class HelloAgentsKotlinTests {
 
 		val agent: Agent<String, Int> = GraphAgent.builder(graph).build()
 
-		assertThat(agent.output("  hello  ")).isEqualTo(5)
+		assertThat(agent.result("  hello  ").output()).isEqualTo(5)
 	}
 
 	/**
@@ -106,7 +106,7 @@ class HelloAgentsKotlinTests {
 
 		val agent: Agent<String, String> = ModelGraphAgent.builder(graph, chatModel).tools(weatherTools).build()
 
-		assertThat(agent.output("Weather in Paris?")).isEqualTo("Sunny in Paris")
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Sunny in Paris")
 		assertThat(weatherTools.invocations).hasValue(1)
 	}
 

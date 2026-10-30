@@ -139,7 +139,7 @@ public final class AgentNodes {
 
 	/**
 	 * A node that
-	 * {@link Agent#output(Object, ExecutionContext, String, ExecutionContextPropagation)
+	 * {@link Agent#result(Object, ExecutionContext, String, ExecutionContextPropagation)
 	 * runs} an {@link Agent} as a sub agent, nested in the graph context, the agent
 	 * creating its own context derived from the graph one according to
 	 * {@code propagation}: its own conversation, and the
@@ -154,7 +154,7 @@ public final class AgentNodes {
 	public static <I, O> Node<I, O> agent(String name, Agent<I, O> agent, ExecutionContextPropagation propagation) {
 		return builder(name).inputType(agent.getInputType())
 			.outputType(agent.getOutputType())
-			.action((input, ctx) -> agent.output(input, ctx, name, propagation))
+			.action((input, ctx) -> agent.result(input, ctx, name, propagation).output())
 			.build();
 	}
 
@@ -214,7 +214,7 @@ public final class AgentNodes {
 	/**
 	 * A node that interrupts the run with an {@link InteractionRequiredException} whose
 	 * payload is created from its input by {@code fn}, typically a question for a human.
-	 * When the run is {@link Agent#resumeOutput(Object, RunIdentification, Object)
+	 * When the run is {@link Agent#resumeResult(Object, RunIdentification, Object)
 	 * resumed}, the node returns the value to resume with, of type {@code resumeType},
 	 * instead.
 	 * <p>

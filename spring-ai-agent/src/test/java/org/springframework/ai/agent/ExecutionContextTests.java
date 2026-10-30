@@ -67,7 +67,7 @@ class ExecutionContextTests {
 	void missingAttribute() {
 		Agent<String, String> agent = GraphAgent.builder(stampAndGreet()).build();
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output("invoice"))
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("invoice").output())
 			.havingRootCause()
 			.isInstanceOf(IllegalStateException.class)
 			.withMessageStartingWith("Attribute 'clock' is not available in run");
@@ -80,9 +80,9 @@ class ExecutionContextTests {
 			.attribute(LOCALE, ctx -> ctx.getRunId().sessionId().endsWith("-fr") ? Locale.FRENCH : Locale.ENGLISH)
 			.build();
 
-		assertThat(agent.output("invoice", new RunIdentification("customer-fr", "r1")))
+		assertThat(agent.result("invoice", new RunIdentification("customer-fr", "r1")).output())
 			.isEqualTo("bonjour, invoice processed at 2026-09-10T12:00:00Z (locale fr)");
-		assertThat(agent.output("invoice", new RunIdentification("customer-us", "r1")))
+		assertThat(agent.result("invoice", new RunIdentification("customer-us", "r1")).output())
 			.isEqualTo("hi, invoice processed at 2026-09-10T12:00:00Z (locale en)");
 	}
 
@@ -90,7 +90,8 @@ class ExecutionContextTests {
 	void optionalAttribute() {
 		Agent<String, String> agent = GraphAgent.builder(stampAndGreet()).attribute(CLOCK, ctx -> FIXED).build();
 
-		assertThat(agent.output("invoice")).isEqualTo("hello, invoice processed at 2026-09-10T12:00:00Z (no locale)");
+		assertThat(agent.result("invoice").output())
+			.isEqualTo("hello, invoice processed at 2026-09-10T12:00:00Z (no locale)");
 	}
 
 	@Test
@@ -131,7 +132,7 @@ class ExecutionContextTests {
 			}))
 			.build();
 
-		assertThat(agent.output("invoice")).isEqualTo("reviewed for owner");
+		assertThat(agent.result("invoice").output()).isEqualTo("reviewed for owner");
 		// Each agent acts as its own actor, which does not leak to the outer agent
 		assertThat(audit).containsExactly("research: owner", "work: researcher for owner", "review: owner",
 				"llm: reviewer", "report: owner");
@@ -161,9 +162,9 @@ class ExecutionContextTests {
 		});
 		Agent<String, String> agent = GraphAgent.builder(graph).attribute(LIMIT, ctx -> 10).build();
 
-		assertThat(agent.output("task")).isEqualTo("task, 1 of 10, 2 of 3, 2 spent by the run");
+		assertThat(agent.result("task").output()).isEqualTo("task, 1 of 10, 2 of 3, 2 spent by the run");
 		// A new root context, so a new storage, for each run
-		assertThat(agent.output("task")).isEqualTo("task, 1 of 10, 2 of 3, 2 spent by the run");
+		assertThat(agent.result("task").output()).isEqualTo("task, 1 of 10, 2 of 3, 2 spent by the run");
 	}
 
 	@Test
@@ -184,7 +185,7 @@ class ExecutionContextTests {
 			builder.attribute(keys.get(i), ctx -> ctx.requireAttribute(previous) + 1);
 		}
 
-		assertThat(builder.build().output("task")).isEqualTo("task at level 9");
+		assertThat(builder.build().result("task").output()).isEqualTo("task at level 9");
 	}
 
 	@Test
@@ -199,7 +200,7 @@ class ExecutionContextTests {
 			.attribute(ACTOR, ctx -> ctx.requireAttribute(CALLER).delegate("reporter"))
 			.build();
 
-		assertThat(agent.output("report", new RunIdentification("alice", "r1")))
+		assertThat(agent.result("report", new RunIdentification("alice", "r1")).output())
 			.isEqualTo("report for reporter for alice");
 	}
 
@@ -257,7 +258,7 @@ class ExecutionContextTests {
 			.enable(attributeFeature(CLOCK, ctx -> Clock.systemUTC()))
 			.build();
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output("invoice"))
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("invoice").output())
 			.havingRootCause()
 			.isInstanceOf(IllegalStateException.class)
 			.withMessageStartingWith("Attribute 'clock' is already set");
@@ -276,9 +277,9 @@ class ExecutionContextTests {
 			.build();
 		Agent<String, String> defaulting = GraphAgent.builder(graph(AgentNodes.agent("nested", nested))).build();
 
-		assertThat(overriding.output("invoice"))
+		assertThat(overriding.result("invoice").output())
 			.isEqualTo("hello, invoice processed at 2026-01-01T00:00:00Z (no locale)");
-		assertThat(defaulting.output("invoice"))
+		assertThat(defaulting.result("invoice").output())
 			.isEqualTo("hello, invoice processed at 2026-09-10T12:00:00Z (no locale)");
 	}
 

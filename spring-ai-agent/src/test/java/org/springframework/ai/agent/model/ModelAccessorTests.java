@@ -70,7 +70,7 @@ class ModelAccessorTests {
 				.build())
 			.build();
 
-		assertThat(agent.output("Weather in Paris?")).isEqualTo("A bright and sunny day in Paris");
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("A bright and sunny day in Paris");
 		assertThat(paths).containsExactly("draft/", "draft/", "polish/");
 		assertThat(fast.getPrompts()).hasSize(2);
 		assertThat(smart.getPrompts()).hasSize(1);

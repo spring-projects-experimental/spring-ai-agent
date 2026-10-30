@@ -25,7 +25,7 @@ package org.springframework.ai.agent;
  * <p>
  * The {@link #getPayload() payload} describes what the agent expects, and the caller
  * provides the corresponding value when
- * {@link Agent#resumeOutput(Object, RunIdentification, Object) resuming} the run.
+ * {@link Agent#resumeResult(Object, RunIdentification, Object) resuming} the run.
  *
  * @author Eric Bottard
  * @author Sebastien Deleuze
@@ -54,7 +54,7 @@ public class InteractionRequiredException extends RuntimeException {
 
 	/**
 	 * The identification of the interrupted run, to
-	 * {@link Agent#resumeOutput(Object, RunIdentification, Object) resume} it with.
+	 * {@link Agent#resumeResult(Object, RunIdentification, Object) resume} it with.
 	 */
 	public RunIdentification getRunId() {
 		return this.runId;

@@ -120,7 +120,7 @@ class GraphWalkerTests {
 		List<String> entered = new CopyOnWriteArrayList<>();
 		Agent<Integer, Integer> agent = threeFragments(entered, null);
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output(0))
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(0).output())
 			.havingRootCause()
 			.withMessage("Graph exceeded max iteration: 10");
 		assertThat(entered).last().isEqualTo("third/b");
@@ -128,9 +128,9 @@ class GraphWalkerTests {
 
 	@Test
 	void iterationBudgetFromAttribute() {
-		assertThat(threeFragments(new CopyOnWriteArrayList<>(), 50).output(0)).isEqualTo(9);
+		assertThat(threeFragments(new CopyOnWriteArrayList<>(), 50).result(0).output()).isEqualTo(9);
 		assertThatExceptionOfType(RunException.class)
-			.isThrownBy(() -> threeFragments(new CopyOnWriteArrayList<>(), 3).output(0))
+			.isThrownBy(() -> threeFragments(new CopyOnWriteArrayList<>(), 3).result(0).output())
 			.havingRootCause()
 			.withMessage("Graph exceeded max iteration: 3");
 	}
@@ -149,7 +149,7 @@ class GraphWalkerTests {
 			.listener(recordEnteredNodes(entered))
 			.build();
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output(0))
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(0).output())
 			.havingRootCause()
 			.withMessage("Graph exceeded max iteration: 3");
 		assertThat(entered).containsExactly("nested", "nested/n1", "nested/n2", "nested/n3", "nested/n4");
@@ -165,7 +165,7 @@ class GraphWalkerTests {
 			.attribute(GraphWalker.MAX_ITERATIONS, ctx -> 50)
 			.build();
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output(0))
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(0).output())
 			.havingRootCause()
 			.withMessage("Graph exceeded max iteration: 3");
 	}
@@ -188,7 +188,7 @@ class GraphWalkerTests {
 				.build(g -> g.edge(g.start, chain).edge(chain, nested).edge(nested, g.end)))
 			.build();
 
-		assertThat(agent.output(0)).isEqualTo(7);
+		assertThat(agent.result(0).output()).isEqualTo(7);
 	}
 
 	/**
@@ -208,7 +208,7 @@ class GraphWalkerTests {
 			.listener(recordEnteredNodes(entered))
 			.build();
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output(0))
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(0).output())
 			.havingRootCause()
 			.withMessage("Graph exceeded max iteration: 3");
 		assertThat(entered).containsExactly("middle", "middle/inner", "middle/inner/n1", "middle/inner/n2",
@@ -222,13 +222,14 @@ class GraphWalkerTests {
 			.build();
 		Agent<Integer, Integer> agent = GraphAgent.builder(singleNode(AgentNodes.agent("nested", nestedAgent))).build();
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output(0))
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(0).output())
 			.havingRootCause()
 			.withMessage("Graph exceeded max iteration: 10");
 		assertThat(GraphAgent.builder(singleNode(AgentNodes.agent("nested", nestedAgent)))
 			.attribute(GraphWalker.MAX_ITERATIONS, ctx -> 13)
 			.build()
-			.output(0)).isEqualTo(12);
+			.result(0)
+			.output()).isEqualTo(12);
 	}
 
 	private static Graph<Integer, Integer> chain(int length) {

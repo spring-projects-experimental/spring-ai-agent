@@ -80,7 +80,7 @@ class ExecutionPipelineTests {
 			.interceptor((ModelCallInterceptor) ExecutionPipelineTests::briefOrCached)
 			.build();
 
-		assertThat(agent.output("cached: weather in Paris?")).isEqualTo("Cached answer");
+		assertThat(agent.result("cached: weather in Paris?").output()).isEqualTo("Cached answer");
 		assertThat(chatModel.getPrompts()).isEmpty();
 	}
 
@@ -93,7 +93,7 @@ class ExecutionPipelineTests {
 			.interceptor((ModelCallInterceptor) ExecutionPipelineTests::briefOrCached)
 			.build();
 
-		assertThat(agent.output("Weather in Paris?")).isEqualTo("Paris is sunny");
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Paris is sunny");
 		assertThat(texts(chatModel.lastPrompt().getInstructions())).containsExactly("Weather in Paris?", "Be brief");
 		assertThat(texts(conversation)).containsExactly("Weather in Paris?", "Paris is sunny");
 	}
@@ -105,7 +105,7 @@ class ExecutionPipelineTests {
 			.interceptor((ModelCallInterceptor) ExecutionPipelineTests::briefOrCached)
 			.build();
 
-		assertThat(agent.output("cached: weather in Paris?")).isEqualTo("Cached answer");
+		assertThat(agent.result("cached: weather in Paris?").output()).isEqualTo("Cached answer");
 		assertThat(chatModel.getPrompts()).isEmpty();
 	}
 
@@ -116,7 +116,7 @@ class ExecutionPipelineTests {
 			.interceptor((ModelCallInterceptor) ExecutionPipelineTests::briefOrCached)
 			.build();
 
-		assertThat(agent.output("Weather in Paris?")).isEqualTo("Paris is sunny");
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Paris is sunny");
 		assertThat(texts(chatModel.lastPrompt().getInstructions())).containsExactly("Weather in Paris?", "Be brief");
 	}
 
@@ -141,7 +141,7 @@ class ExecutionPipelineTests {
 			})
 			.build();
 
-		assertThat(agent.output("Weather in Paris?")).isEqualTo("Sunny in Lyon");
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Sunny in Lyon");
 		assertThat(weatherTools.invocations).hasValue(1);
 		ToolResponseMessage toolResponse = (ToolResponseMessage) chatModel.lastPrompt().getInstructions().get(2);
 		assertThat(toolResponse.getResponses().get(0).responseData()).isEqualTo("\"It's sunny in Lyon\" (checked)");
@@ -160,7 +160,7 @@ class ExecutionPipelineTests {
 					ctx) -> jp.proceed(name, arguments.replace("Paris", "Lyon"), ctx) + " (checked)")
 			.build();
 
-		assertThat(agent.output("Weather in Paris?")).isEqualTo("Sunny in Lyon");
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Sunny in Lyon");
 		ToolResponseMessage toolResponse = (ToolResponseMessage) chatModel.lastPrompt().getInstructions().get(2);
 		assertThat(toolResponse.getResponses().get(0).responseData()).isEqualTo("\"It's sunny in Lyon\" (checked)");
 	}
@@ -186,7 +186,7 @@ class ExecutionPipelineTests {
 			})
 			.build();
 
-		assertThat(agent.output("Weather in Paris?")).isEqualTo("Sunny in Paris");
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Sunny in Paris");
 		assertThat(weatherTools.invocations).hasValue(1);
 		// The events carry the name sent by the model, and so does the tool response
 		assertThat(started).containsExactly("getForecast");
@@ -206,7 +206,7 @@ class ExecutionPipelineTests {
 			.enable(recorder)
 			.build();
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output("Time in Paris?"))
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("Time in Paris?").output())
 			.havingRootCause()
 			.isInstanceOf(IllegalStateException.class)
 			.withMessage("Tool Callback could not be resolved: getTime");
@@ -231,7 +231,7 @@ class ExecutionPipelineTests {
 		FailureRecorder recorder = new FailureRecorder();
 		Agent<String, String> agent = GraphAgent.builder(graph).enable(recorder).build();
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output("input"))
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("input").output())
 			.withRootCauseInstanceOf(IllegalStateException.class);
 		assertThat(recorder.events).containsExactly("node fail(input): simulated failure", "agent: RunException");
 		assertThat(recorder.runFailures).singleElement()
@@ -246,7 +246,7 @@ class ExecutionPipelineTests {
 			.enable(recorder)
 			.build();
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output("Weather in Paris?"));
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("Weather in Paris?").output());
 		assertThat(recorder.events).containsExactly("llm: simulated outage",
 				"node nodeSendInput(Weather in Paris?): simulated outage", "agent: RunException");
 		assertThat(recorder.runFailures).singleElement()
@@ -261,7 +261,7 @@ class ExecutionPipelineTests {
 			.enable(recorder)
 			.build();
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output("Weather in Paris?"));
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("Weather in Paris?").output());
 		// Same events as for a graph based agent, without the node ones
 		assertThat(recorder.events).containsExactly("llm: simulated outage", "agent: RunException");
 		assertThat(recorder.runFailures).singleElement()
@@ -280,7 +280,7 @@ class ExecutionPipelineTests {
 			.enable(recorder)
 			.build();
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output("Weather in Paris?"));
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("Weather in Paris?").output());
 		assertThat(recorder.events).containsExactly("tool getWeather({\"city\":\"Paris\"}): weather service down",
 				"node nodeExecuteTool([ToolCall[id=call-1, type=function, name=getWeather, "
 						+ "arguments={\"city\":\"Paris\"}]]): weather service down",
@@ -312,7 +312,7 @@ class ExecutionPipelineTests {
 
 		}).build();
 
-		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.output("draft"));
+		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("draft").output());
 		assertThat(events).containsExactly("interrupted at approve: Approve draft?");
 	}
 
@@ -326,7 +326,7 @@ class ExecutionPipelineTests {
 			.enable(recorder)
 			.build();
 
-		assertThat(agent.output("Weather in Paris?")).isEqualTo("Sunny in Paris");
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Sunny in Paris");
 		assertThat(recorder.events).containsExactly("run started", "node started nodeSendInput", "model call started",
 				"model call completed", "node completed nodeSendInput", "node started nodeExecuteTool",
 				"tool call started getWeather", "tool call completed getWeather", "node completed nodeExecuteTool",
@@ -358,7 +358,7 @@ class ExecutionPipelineTests {
 					(NodeInterceptor) (jp, node, input, ctx) -> jp.proceed(node, jp.proceed(node, input, ctx), ctx))
 			.build();
 
-		assertThat(agent.output(1)).isEqualTo(3);
+		assertThat(agent.result(1).output()).isEqualTo(3);
 		assertThat(calls).containsExactly("inner(1)", "inner(2)");
 	}
 
@@ -555,7 +555,7 @@ class ExecutionPipelineTests {
 		NodeListenerFeature feature = new NodeListenerFeature();
 		Agent<Integer, Integer> agent = GraphAgent.builder(graph).enable(feature).build();
 
-		assertThat(agent.output(1)).isEqualTo(2);
+		assertThat(agent.result(1).output()).isEqualTo(2);
 		assertThat(feature.interceptorThreads).containsExactly(Thread.currentThread());
 		assertThat(feature.listenerThreads).hasSize(2).doesNotContain(Thread.currentThread());
 	}

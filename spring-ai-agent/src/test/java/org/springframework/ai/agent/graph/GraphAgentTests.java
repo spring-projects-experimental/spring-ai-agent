@@ -46,7 +46,7 @@ class GraphAgentTests {
 
 		Agent<String, Integer> agent = GraphAgent.builder(graph).build();
 
-		assertThat(agent.output("hello")).isEqualTo(5);
+		assertThat(agent.result("hello").output()).isEqualTo(5);
 	}
 
 }

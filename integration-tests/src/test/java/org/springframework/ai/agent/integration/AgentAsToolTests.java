@@ -102,7 +102,7 @@ class AgentAsToolTests {
 			})
 			.build();
 
-		assertThat(parent.output("Please translate 'hello' to French", RunIdentification.forSession("alice")))
+		assertThat(parent.result("Please translate 'hello' to French", RunIdentification.forSession("alice")).output())
 			.isEqualTo("'hello' in French is 'bonjour'");
 
 		// The model sees the tool, described by the agent description and its input type

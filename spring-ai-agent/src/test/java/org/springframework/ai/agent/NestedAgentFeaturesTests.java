@@ -160,7 +160,7 @@ class NestedAgentFeaturesTests {
 				return run.output();
 			}
 		}
-		return agent.output("Hi");
+		return agent.result("Hi").output();
 	}
 
 	private static Graph<String, String> graph(Node<String, String> node) {

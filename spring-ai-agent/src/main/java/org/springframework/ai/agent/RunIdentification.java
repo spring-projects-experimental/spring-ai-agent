@@ -25,7 +25,7 @@ import java.util.UUID;
  * @author Sebastien Deleuze
  * @author Christian Tzolov
  * @param sessionId correlates the successive runs of a conversation, across
- * {@link Agent#output(Object, RunIdentification) invocations}
+ * {@link Agent#result(Object, RunIdentification) invocations}
  * @param runId correlates the attempts of a single run, interrupted by a failure or a
  * human-in-the-loop pause, until it completes
  */

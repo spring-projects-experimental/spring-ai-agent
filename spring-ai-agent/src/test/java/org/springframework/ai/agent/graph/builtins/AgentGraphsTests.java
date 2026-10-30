@@ -62,7 +62,7 @@ class AgentGraphsTests {
 			.enable(recorder)
 			.build();
 
-		assertThat(agent.output("Should I take an umbrella in Paris?")).isEqualTo("No umbrella needed");
+		assertThat(agent.result("Should I take an umbrella in Paris?").output()).isEqualTo("No umbrella needed");
 		assertThat(weatherTools.invocations).hasValue(1);
 		assertThat(events).containsExactly("llm", "tool:getWeather", "llm");
 
@@ -89,7 +89,7 @@ class AgentGraphsTests {
 			.toolCallbacks(temperatureTool)
 			.build();
 
-		assertThat(agent.output("Temperature in Paris?")).isEqualTo("20 degrees");
+		assertThat(agent.result("Temperature in Paris?").output()).isEqualTo("20 degrees");
 
 		// The result of the tool, already serialized as JSON, is not encoded again
 		var toolResponseMessage = (ToolResponseMessage) chatModel.lastPrompt().getInstructions().get(2);
@@ -116,7 +116,7 @@ class AgentGraphsTests {
 			.instructions("You are a weather assistant")
 			.build();
 
-		assertThat(agent.output("Forecast for Paris?")).isEqualTo("Paris is sunny");
+		assertThat(agent.result("Forecast for Paris?").output()).isEqualTo("Paris is sunny");
 		// The loop asks for the output of the subgraph, not the one of the agent
 		String format = new BeanOutputConverter<>(Forecast.class).getFormat();
 		assertThat(chatModel.getPrompts()).hasSize(2)
@@ -141,7 +141,7 @@ class AgentGraphsTests {
 			.instructions("You are a greeter")
 			.build();
 
-		assertThat(agent.output("Greet me")).isEqualTo(5);
+		assertThat(agent.result("Greet me").output()).isEqualTo(5);
 		assertThat(chatModel.lastPrompt().getSystemMessage().getText()).isEqualTo("You are a greeter");
 	}
 

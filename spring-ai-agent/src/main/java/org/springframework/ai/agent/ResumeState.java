@@ -37,7 +37,7 @@ import org.springframework.util.Assert;
 
 /**
  * A serializable data structure that captures the state of an {@link ExecutionContext} so
- * that {@link Agent#output(Object, RunIdentification) running} can resume from some
+ * that {@link Agent#result(Object, RunIdentification) running} can resume from some
  * point.
  * <p>
  * A resume state describes one level of nesting: the {@link #getName() name} of the step

@@ -105,7 +105,7 @@ class ChatClientAgentTests {
 
 		Agent<String, String> agent = ChatClientAgent.builder(chatClient).enable(recorder(events)).build();
 
-		assertThat(agent.output("Weather in Paris?")).isEqualTo("Sunny in Paris");
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Sunny in Paris");
 		assertThat(weatherTools.invocations).hasValue(1);
 		// The ChatClient owns the tool loop, the advisors report each round and each tool
 		// call
@@ -134,7 +134,8 @@ class ChatClientAgentTests {
 
 		Agent<String, String> agent = ChatClientAgent.builder(chatClient).interceptor(retry).build();
 
-		String output = (streaming ? agent.run("Weather in Paris?").output() : agent.output("Weather in Paris?"));
+		String output = (streaming ? agent.run("Weather in Paris?").output()
+				: agent.result("Weather in Paris?").output());
 		assertThat(output).isEqualTo("Sunny in Paris");
 		assertThat(failures).singleElement().asString().contains("model outage");
 		assertThat(chatModel.getPrompts()).hasSize(3);
@@ -242,7 +243,7 @@ class ChatClientAgentTests {
 		List<String> events = new CopyOnWriteArrayList<>();
 		Agent<String, String> agent = GraphAgent.builder(graph).enable(recorder(events)).build();
 
-		assertThat(agent.output("What should I take?")).isEqualTo("Take sunglasses");
+		assertThat(agent.result("What should I take?").output()).isEqualTo("Take sunglasses");
 		assertThat(texts(chatModel.lastPrompt().getInstructions())).containsExactly("I am in Paris, it is sunny",
 				"What should I take?");
 		assertThat(events).containsExactly("run-started", "agent-started", "agent-started@advise/", "llm",
@@ -263,7 +264,7 @@ class ChatClientAgentTests {
 		List<String> events = new CopyOnWriteArrayList<>();
 		Agent<String, String> agent = GraphAgent.builder(graph).enable(recorder(events)).build();
 
-		assertThat(agent.output("What should I take?")).isEqualTo("Take sunglasses");
+		assertThat(agent.result("What should I take?").output()).isEqualTo("Take sunglasses");
 		assertThat(events).containsExactly("run-started", "agent-started", "agent-started@advise/", "llm",
 				"agent-completed@advise/", "agent-completed", "run-completed");
 		// A nested agent has no run of its own, but an agent lifecycle
@@ -289,7 +290,7 @@ class ChatClientAgentTests {
 			.promptInput()
 			.build();
 
-		assertThat(agent.output(new Prompt("Forecast for Paris?"))).isEqualTo(new Forecast("Paris", true));
+		assertThat(agent.result(new Prompt("Forecast for Paris?")).output()).isEqualTo(new Forecast("Paris", true));
 		assertThat(agent.getInputType().getType()).isEqualTo(Prompt.class);
 		assertThat(agent.getOutputType().getType()).isEqualTo(Forecast.class);
 	}
@@ -316,7 +317,8 @@ class ChatClientAgentTests {
 			g.edge(g.start, advise).edge(advise, check).edge(check, g.end);
 		});
 
-		assertThat(GraphAgent.builder(graph).build().output("What should I take?")).isEqualTo("Take sunglasses");
+		assertThat(GraphAgent.builder(graph).build().result("What should I take?").output())
+			.isEqualTo("Take sunglasses");
 		assertThat(outerMessages).hasSize(2);
 		assertThat(outerMessages.get(1).getMetadata()).containsEntry("model", "scripted");
 	}
@@ -334,7 +336,7 @@ class ChatClientAgentTests {
 		assertThatExceptionOfType(InteractionRequiredException.class)
 			.isThrownBy(() -> agent.result("Weather in Paris?", runId))
 			.satisfies(ex -> assertThat(ex.getPayload()).isEqualTo("Approve getWeather?"));
-		assertThat(agent.resumeOutput("Weather in Paris?", runId, "approved")).isEqualTo("Sunny in Paris");
+		assertThat(agent.resumeResult("Weather in Paris?", runId, "approved").output()).isEqualTo("Sunny in Paris");
 		assertThat(approvals).containsExactly("approved");
 	}
 
@@ -352,7 +354,7 @@ class ChatClientAgentTests {
 
 		assertThatExceptionOfType(InteractionRequiredException.class)
 			.isThrownBy(() -> agent.result("Weather in Paris?", runId));
-		assertThat(agent.resumeOutput("Weather in Paris?", runId, "approved")).isEqualTo("Sunny in Paris");
+		assertThat(agent.resumeResult("Weather in Paris?", runId, "approved").output()).isEqualTo("Sunny in Paris");
 		assertThat(approvals).containsExactly("approved");
 	}
 
@@ -422,7 +424,7 @@ class ChatClientAgentTests {
 				agent.run("Weather in Paris?").output();
 			}
 			else {
-				agent.output("Weather in Paris?");
+				agent.result("Weather in Paris?");
 			}
 		});
 

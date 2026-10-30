@@ -108,7 +108,7 @@ class ExecutionContextPropagationTests {
 			g.edge(g.start, first).edge(first, inner).edge(inner, last).edge(last, g.end);
 		});
 
-		String outerAfter = GraphAgent.builder(outerGraph).build().output("input");
+		String outerAfter = GraphAgent.builder(outerGraph).build().result("input").output();
 
 		assertThat(String.join("|", innerView)).isEqualTo(seenByInner);
 		assertThat(outerAfter).isEqualTo(seenByOuterAfter);
@@ -163,7 +163,7 @@ class ExecutionContextPropagationTests {
 			})
 			.build();
 
-		assertThat(agent.output("Umbrella in Paris?")).isEqualTo("Sunny, no umbrella");
+		assertThat(agent.result("Umbrella in Paris?").output()).isEqualTo("Sunny, no umbrella");
 		assertThat(weatherTools.invocations).hasValue(1);
 		assertThat(nodePaths).containsExactly("research", "research/nodeSendInput", "research/nodeExecuteTool",
 				"research/nodeSendToolResult");
@@ -197,7 +197,7 @@ class ExecutionContextPropagationTests {
 		});
 		Agent<String, String> agent = ModelGraphAgent.builder(graph, outerModel).build();
 
-		assertThat(agent.output("question")).isEqualTo("inner answer");
+		assertThat(agent.result("question").output()).isEqualTo("inner answer");
 		assertThat(outerModel.getPrompts()).hasSize(1);
 		assertThat(texts(innerModel.lastPrompt().getInstructions())).containsExactly("question", "outer answer",
 				"review: outer answer");
@@ -239,7 +239,7 @@ class ExecutionContextPropagationTests {
 			.instructions("You are an orchestrator")
 			.build();
 
-		assertThat(agent.output("question")).isEqualTo("inner answer");
+		assertThat(agent.result("question").output()).isEqualTo("inner answer");
 		// Each agent sends its own instructions, whatever the conversation it shares
 		assertThat(texts(outerModel.lastPrompt().getInstructions())).containsExactly("You are an orchestrator",
 				"question");
@@ -328,7 +328,8 @@ class ExecutionContextPropagationTests {
 		return GraphAgent.builder(graph)
 			.attribute(TENANT, ctx -> "acme")
 			.build()
-			.output("input", new RunIdentification("s-1", "r-1"));
+			.result("input", new RunIdentification("s-1", "r-1"))
+			.output();
 	}
 
 	/**

@@ -59,7 +59,7 @@ class AgentLifecycleTests {
 			.hook(new RecordingHook("outer"))
 			.build();
 
-		assertThat(outer.output("Hi")).isEqualTo("Hi");
+		assertThat(outer.result("Hi").output()).isEqualTo("Hi");
 		assertThat(this.log).containsExactly("outer:onAgentStart@", "outer:onAgentStart@inner/",
 				"inner:onAgentStart@inner/", "outer:onAgentCompletion:Hi@inner/", "inner:onAgentCompletion:Hi@inner/",
 				"outer:onAgentCompletion:Hi@");
@@ -76,7 +76,7 @@ class AgentLifecycleTests {
 			.listener(AgentListener.of(AgentEvent.class, outerEvents::add))
 			.build();
 
-		assertThat(outer.output("Hi")).isEqualTo("Hi");
+		assertThat(outer.result("Hi").output()).isEqualTo("Hi");
 		assertThat(outerEvents).filteredOn(event -> event instanceof RunEvent || event instanceof AgentLifecycleEvent)
 			.map(AgentLifecycleTests::describe)
 			.containsExactly("RunStartedEvent@", "AgentStartedEvent@", "AgentStartedEvent@inner/",
@@ -112,7 +112,7 @@ class AgentLifecycleTests {
 			.hook(subAgentsOnly)
 			.build();
 
-		assertThat(outer.output("Hi")).isEqualTo("Hi");
+		assertThat(outer.result("Hi").output()).isEqualTo("Hi");
 		// The subgraph is part of the outer agent, not a sub-agent
 		assertThat(this.log).containsExactly("sub-agent:part/inner/");
 	}
@@ -136,14 +136,15 @@ class AgentLifecycleTests {
 	void nestedInvocationOrder() {
 		ExecutionContext root = root();
 
-		String output = AgentLifecycle.nested(pipeline(new RecordingHook("inner")), ExecutionContextPropagation.FORKED,
-				pipeline -> {
-					this.log.add("create");
-					return ExecutionContext.nested(root, pipeline, "inner", ExecutionContextPropagation.FORKED);
-				}, "Hi", context -> {
-					this.log.add("body");
-					return "done";
-				});
+		String output = AgentLifecycle
+			.nested(pipeline(new RecordingHook("inner")), ExecutionContextPropagation.FORKED, pipeline -> {
+				this.log.add("create");
+				return ExecutionContext.nested(root, pipeline, "inner", ExecutionContextPropagation.FORKED);
+			}, "Hi", context -> {
+				this.log.add("body");
+				return "done";
+			})
+			.output();
 
 		assertThat(output).isEqualTo("done");
 		assertThat(this.log).containsExactly("create", "outer:onAgentStart@inner/", "inner:onAgentStart@inner/",
@@ -408,8 +409,10 @@ class AgentLifecycleTests {
 	 */
 	private static String nested(ExecutionContext root, AgentHook hook, ExecutionContextPropagation propagation,
 			Function<ExecutionContext, String> body) {
-		return AgentLifecycle.nested(pipeline(hook), propagation,
-				pipeline -> ExecutionContext.nested(root, pipeline, "inner", propagation), "Hi", body);
+		return AgentLifecycle
+			.nested(pipeline(hook), propagation,
+					pipeline -> ExecutionContext.nested(root, pipeline, "inner", propagation), "Hi", body)
+			.output();
 	}
 
 	/**

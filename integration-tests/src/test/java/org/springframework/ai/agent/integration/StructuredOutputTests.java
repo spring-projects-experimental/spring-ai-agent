@@ -75,7 +75,7 @@ class StructuredOutputTests {
 			.instructions("You are a weather assistant")
 			.build();
 
-		assertThat(agent.output("Forecast for Paris?")).isEqualTo(new Forecast("Paris", true));
+		assertThat(agent.result("Forecast for Paris?").output()).isEqualTo(new Forecast("Paris", true));
 		Prompt prompt = chatModel.lastPrompt();
 		assertThat(((ToolCallingChatOptions) prompt.getOptions()).getToolCallbacks()).hasSize(1);
 		assertThat(prompt.getSystemMessage().getText()).startsWith("You are a weather assistant")
@@ -98,7 +98,7 @@ class StructuredOutputTests {
 			.instructions("You are a weather assistant")
 			.build();
 
-		assertThat(agent.output("Forecast for Paris?")).isEqualTo(new Forecast("Paris", true));
+		assertThat(agent.result("Forecast for Paris?").output()).isEqualTo(new Forecast("Paris", true));
 		assertThat(weatherTools.invocations).hasValue(1);
 		assertThat(agent.getOutputType().getType()).isEqualTo(Forecast.class);
 		// Each model call gets the instructions of the agent followed by the format
@@ -118,7 +118,7 @@ class StructuredOutputTests {
 		ScriptedChatModel chatModel = new ScriptedChatModel().reply("{\"city\":\"Paris\",\"sunny\":true}");
 		Agent<String, Forecast> agent = ChatClientAgent.of(ChatClient.create(chatModel), Forecast.class);
 
-		assertThat(agent.output("Forecast for Paris?")).isEqualTo(new Forecast("Paris", true));
+		assertThat(agent.result("Forecast for Paris?").output()).isEqualTo(new Forecast("Paris", true));
 		assertThat(chatModel.lastPrompt().getUserMessage().getText()).startsWith("Forecast for Paris?");
 	}
 

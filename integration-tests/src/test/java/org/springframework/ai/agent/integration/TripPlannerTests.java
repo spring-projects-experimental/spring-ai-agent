@@ -102,7 +102,7 @@ class TripPlannerTests {
 		Agent<String, String> owner = owner(ownerModel, researcherModel, packerModel, eventSearches, roles,
 				new Reporting(events));
 
-		assertThat(owner.output("Lisbon")).isEqualTo("Lisbon: sunny, jazz festival, pack sunglasses");
+		assertThat(owner.result("Lisbon").output()).isEqualTo("Lisbon: sunny, jazz festival, pack sunglasses");
 
 		// The researcher answers with its own model and tools, in its own conversation
 		Prompt researchPrompt = researcherModel.getPrompts().get(0);
@@ -145,7 +145,7 @@ class TripPlannerTests {
 		Agent<String, String> owner = owner(ownerModel, researcherModel, packerModel, eventSearches, roles,
 				new CheckpointerFeature(), new Reporting(events));
 
-		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> owner.output("Porto"))
+		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> owner.result("Porto").output())
 			.withStackTraceContaining("simulated outage")
 			.actual();
 		assertThat(eventSearches).hasValue(1);
@@ -153,7 +153,8 @@ class TripPlannerTests {
 
 		// Re-run: the run resumes inside the researcher, whose conversation comes back
 		// with the tool exchange, and the tool call is not repeated
-		assertThat(owner.output("Porto", e.getRunId())).isEqualTo("Porto: sunny, jazz festival, pack sunglasses");
+		assertThat(owner.result("Porto", e.getRunId()).output())
+			.isEqualTo("Porto: sunny, jazz festival, pack sunglasses");
 		assertThat(eventSearches).hasValue(1);
 		assertThat(researcherModel.getPrompts()).hasSize(3);
 		assertThat(researcherModel.lastPrompt().getInstructions()).extracting(Message::getMessageType)

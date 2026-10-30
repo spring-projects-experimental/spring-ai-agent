@@ -401,7 +401,7 @@ class RunLifecycleTests {
 			.hook(new RecordingHook("outer"))
 			.build();
 
-		assertThat(outer.output("Hi")).isEqualTo("Hi");
+		assertThat(outer.result("Hi").output()).isEqualTo("Hi");
 		assertThat(this.log).containsExactly("outer:onRunStart", "outer:onAgentStart", "outer:onAgentStart@inner/",
 				"inner:onAgentStart@inner/", "outer:onAgentCompletion:Hi@inner/", "inner:onAgentCompletion:Hi@inner/",
 				"outer:onAgentCompletion:Hi", "outer:onRunCompletion:Hi");

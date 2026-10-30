@@ -73,11 +73,11 @@ class ConversationMemoryTests {
 					SlidingWindowCompactionStrategy.builder().maxEvents(2).build()))
 			.build();
 
-		agent.output("I am planning a trip to Paris in October.", RunIdentification.forSession("trip-1"));
+		agent.result("I am planning a trip to Paris in October.", RunIdentification.forSession("trip-1"));
 		assertThat(this.sessions.findById("trip-1").userId()).isEqualTo("alice");
 
 		// Same session, a new run: the conversation continues
-		assertThat(agent.output("Which city and month did I mention?", RunIdentification.forSession("trip-1")))
+		assertThat(agent.result("Which city and month did I mention?", RunIdentification.forSession("trip-1")).output())
 			.isEqualTo("You mentioned Paris, in October");
 		assertThat(texts(chatModel.lastPrompt().getInstructions())).containsExactly(
 				"I am planning a trip to Paris in October.", "Paris is lovely in October",
@@ -87,7 +87,7 @@ class ConversationMemoryTests {
 			.containsExactly("Which city and month did I mention?", "You mentioned Paris, in October");
 
 		// A new session starts empty
-		agent.output("Which city did I mention?", RunIdentification.forSession("trip-2"));
+		agent.result("Which city did I mention?", RunIdentification.forSession("trip-2"));
 		assertThat(texts(chatModel.lastPrompt().getInstructions())).containsExactly("Which city did I mention?");
 	}
 
@@ -99,8 +99,8 @@ class ConversationMemoryTests {
 			.enable(new SessionFeature(this.sessions, "alice"))
 			.build();
 
-		agent.output("My name is Alice. Remember it.", RunIdentification.forSession("chat-1"));
-		assertThat(agent.output("What is my name?", RunIdentification.forSession("chat-1")))
+		agent.result("My name is Alice. Remember it.", RunIdentification.forSession("chat-1"));
+		assertThat(agent.result("What is my name?", RunIdentification.forSession("chat-1")).output())
 			.isEqualTo("Your name is Alice");
 
 		assertThat(texts(chatModel.lastPrompt().getInstructions())).containsExactly("My name is Alice. Remember it.",

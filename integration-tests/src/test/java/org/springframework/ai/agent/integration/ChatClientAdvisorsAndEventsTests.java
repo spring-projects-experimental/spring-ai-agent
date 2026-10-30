@@ -84,7 +84,7 @@ class ChatClientAdvisorsAndEventsTests {
 			.enable(tracing(traces))
 			.build();
 
-		assertThat(agent.output("I am Alice, is it raining in Paris?", RunIdentification.forSession("chat-1")))
+		assertThat(agent.result("I am Alice, is it raining in Paris?", RunIdentification.forSession("chat-1")).output())
 			.isEqualTo("Yes Alice, take an umbrella");
 		assertThat(advised).containsExactly("path= tenant=globex trace=trace-1 messages=1",
 				"path= tenant=globex trace=trace-1 messages=3");

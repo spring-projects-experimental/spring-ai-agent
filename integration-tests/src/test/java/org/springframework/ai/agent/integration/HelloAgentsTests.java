@@ -52,7 +52,7 @@ class HelloAgentsTests {
 		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Hello!");
 		Agent<String, String> agent = ChatClientAgent.of(ChatClient.create(chatModel));
 
-		assertThat(agent.output("Hi")).isEqualTo("Hello!");
+		assertThat(agent.result("Hi").output()).isEqualTo("Hello!");
 	}
 
 	/**
@@ -74,7 +74,7 @@ class HelloAgentsTests {
 
 		Agent<String, Integer> agent = GraphAgent.builder(graph).build();
 
-		assertThat(agent.output("  hello  ")).isEqualTo(5);
+		assertThat(agent.result("  hello  ").output()).isEqualTo(5);
 	}
 
 	/**
@@ -104,7 +104,7 @@ class HelloAgentsTests {
 
 		Agent<String, String> agent = ModelGraphAgent.builder(graph, chatModel).tools(weatherTools).build();
 
-		assertThat(agent.output("Weather in Paris?")).isEqualTo("Sunny in Paris");
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Sunny in Paris");
 		assertThat(weatherTools.invocations).hasValue(1);
 	}
 

@@ -20,7 +20,7 @@ package org.springframework.ai.agent;
  * The failure of an agent run.
  * <p>
  * Its {@link #getRunId() run identification} allows to attempt the run again with
- * {@link Agent#output(Object, RunIdentification)}, resuming from its last checkpoint if a
+ * {@link Agent#result(Object, RunIdentification)}, resuming from its last checkpoint if a
  * durability feature is enabled.
  *
  * @author Eric Bottard

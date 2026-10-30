@@ -116,7 +116,7 @@ class CheckpointerFeatureTests {
 
 		GraphAgent<Integer, Integer> agent = GraphAgent.builder(graph).enable(new CheckpointerFeature()).build();
 
-		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output(3))
+		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(3).output())
 			.withMessageContaining("simulated failure")
 			.actual();
 		assertThat(executed).isTrue();
@@ -124,7 +124,7 @@ class CheckpointerFeatureTests {
 		// Re-run
 		fail.set(false);
 		executed.set(false);
-		assertThat(agent.output(3, e.getRunId())).isEqualTo(15);
+		assertThat(agent.result(3, e.getRunId()).output()).isEqualTo(15);
 		assertThat(executed).isFalse();
 		assertThat(restoredStorage.get()).contains(new Person("John", "Doe"));
 	}
@@ -190,15 +190,16 @@ class CheckpointerFeatureTests {
 				.build(g -> g.edge(g.start, count).edge(count, mayFail).edge(mayFail, g.end)))
 			.enable(new CheckpointerFeature(checkpointer))
 			.build();
-		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output(0)).actual();
+		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(0).output())
+			.actual();
 		assertThat(checkpointer.getLatestSnapshot(e.getRunId())).isNotNull();
 
 		fail.set(false);
-		assertThat(agent.output(0, e.getRunId())).isEqualTo(1);
+		assertThat(agent.result(0, e.getRunId()).output()).isEqualTo(1);
 		assertThat(checkpointer.getLatestSnapshot(e.getRunId())).isNull();
 
 		// Running the completed run again starts from scratch
-		assertThat(agent.output(0, e.getRunId())).isEqualTo(2);
+		assertThat(agent.result(0, e.getRunId()).output()).isEqualTo(2);
 	}
 
 	@Test
@@ -294,7 +295,7 @@ class CheckpointerFeatureTests {
 			.listener(recordEnteredNodes(entered))
 			.build();
 
-		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output(3))
+		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(3).output())
 			.withStackTraceContaining("simulated crash inside the inner graph")
 			.actual();
 		assertThat(entered).containsExactly("compute", "middle", "middle/twice", "middle/inner", "middle/inner/compute",
@@ -304,7 +305,7 @@ class CheckpointerFeatureTests {
 
 		// The walker re-enters middle and inner only to teleport, then resumes after
 		// the expensive node
-		assertThat(agent.output(3, e.getRunId())).isEqualTo((((3 + 1) * 2) * ((3 + 1) * 2) + 1) * 10);
+		assertThat(agent.result(3, e.getRunId()).output()).isEqualTo((((3 + 1) * 2) * ((3 + 1) * 2) + 1) * 10);
 		assertThat(entered).containsExactly("middle", "middle/inner", "middle/inner/flaky", "finish");
 		assertThat(expensiveRuns).hasValue(1);
 	}
@@ -332,15 +333,15 @@ class CheckpointerFeatureTests {
 		});
 		Agent<Object, Integer> agent = GraphAgent.builder(graph).enable(new CheckpointerFeature()).build();
 
-		assertThat(agent.output(5)).isEqualTo(5);
+		assertThat(agent.result(5).output()).isEqualTo(5);
 		assertThat(executed.getAndSet(false)).isTrue();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
-			.isThrownBy(() -> agent.output("hello"))
+			.isThrownBy(() -> agent.result("hello").output())
 			.actual();
 		assertThat(executed.getAndSet(false)).isTrue();
 		assertThat(e.getPayload().toString()).contains("String");
-		assertThat(agent.resumeOutput("hello", e.getRunId(), 18)).isEqualTo(18);
+		assertThat(agent.resumeResult("hello", e.getRunId(), 18).output()).isEqualTo(18);
 		assertThat(executed.get()).isFalse();
 	}
 
@@ -374,10 +375,10 @@ class CheckpointerFeatureTests {
 		Agent<Object, Integer> agent = GraphAgent.builder(outerGraph).enable(new CheckpointerFeature()).build();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
-			.isThrownBy(() -> agent.output("hello"))
+			.isThrownBy(() -> agent.result("hello").output())
 			.actual();
 		assertThat(executed.getAndSet(false)).isTrue();
-		assertThat(agent.resumeOutput("hello", e.getRunId(), 18)).isEqualTo(18);
+		assertThat(agent.resumeResult("hello", e.getRunId(), 18).output()).isEqualTo(18);
 		assertThat(executed.get()).isFalse();
 	}
 
@@ -411,9 +412,9 @@ class CheckpointerFeatureTests {
 		Agent<Object, Integer> agent = GraphAgent.builder(outerGraph).enable(new CheckpointerFeature()).build();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
-			.isThrownBy(() -> agent.output("hello"))
+			.isThrownBy(() -> agent.result("hello").output())
 			.actual();
-		assertThat(agent.resumeOutput("hello", e.getRunId(), 18)).isEqualTo(18);
+		assertThat(agent.resumeResult("hello", e.getRunId(), 18).output()).isEqualTo(18);
 		assertThat(executed).hasValue(1);
 	}
 
@@ -449,13 +450,13 @@ class CheckpointerFeatureTests {
 			});
 		Agent<Integer, Integer> agent = GraphAgent.builder(outerGraph).enable(new CheckpointerFeature()).build();
 
-		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output(3))
+		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(3).output())
 			.withMessageContaining("simulated failure")
 			.actual();
 		// Re-run: the output of the agent node is decoded with the output type of the
 		// agent
 		fail.set(false);
-		assertThat(agent.output(3, e.getRunId())).isEqualTo(15);
+		assertThat(agent.result(3, e.getRunId()).output()).isEqualTo(15);
 	}
 
 	@Test
@@ -492,7 +493,7 @@ class CheckpointerFeatureTests {
 			.build();
 
 		RunException e = assertThatExceptionOfType(RunException.class)
-			.isThrownBy(() -> agent.output("Weather in Paris?"))
+			.isThrownBy(() -> agent.result("Weather in Paris?").output())
 			.withMessageContaining("simulated failure")
 			.actual();
 		List<ToolResponseMessage.ToolResponse> toolResponses = ((ToolResponseMessage) chatModel.lastPrompt()
@@ -501,7 +502,7 @@ class CheckpointerFeatureTests {
 
 		// Re-run: the conversation, including the tool exchange, is restored
 		fail.set(false);
-		assertThat(agent.output("Weather in Paris?", e.getRunId())).isEqualTo("Rainy tomorrow");
+		assertThat(agent.result("Weather in Paris?", e.getRunId()).output()).isEqualTo("Rainy tomorrow");
 		assertThat(weatherTools.invocations).hasValue(1);
 		List<Message> messages = chatModel.lastPrompt().getInstructions();
 		assertThat(messages).extracting(Message::getMessageType)
@@ -562,12 +563,12 @@ class CheckpointerFeatureTests {
 		Agent<String, String> agent = GraphAgent.builder(outerGraph).enable(new CheckpointerFeature()).build();
 
 		RunException e = assertThatExceptionOfType(RunException.class)
-			.isThrownBy(() -> agent.output("Weather in Paris?"))
+			.isThrownBy(() -> agent.result("Weather in Paris?").output())
 			.withMessageContaining("simulated failure")
 			.actual();
 		// Re-run: the forked conversation of the nested agent is restored
 		fail.set(false);
-		assertThat(agent.output("Weather in Paris?", e.getRunId())).isEqualTo("Rainy tomorrow");
+		assertThat(agent.result("Weather in Paris?", e.getRunId()).output()).isEqualTo("Rainy tomorrow");
 		assertThat(chatModel.lastPrompt().getInstructions()).extracting(Message::getText)
 			.containsExactly("Weather in Paris?", "Sunny in Paris", "And tomorrow?");
 		// ... and its messages stay out of the conversation of the outer agent
@@ -602,12 +603,12 @@ class CheckpointerFeatureTests {
 		Agent<String, String> agent = GraphAgent.builder(graph).enable(new CheckpointerFeature()).build();
 
 		RunException e = assertThatExceptionOfType(RunException.class)
-			.isThrownBy(() -> agent.output("Weather in Paris?"))
+			.isThrownBy(() -> agent.result("Weather in Paris?").output())
 			.withStackTraceContaining("simulated outage")
 			.actual();
 		// Re-run: the nested agent resumes after its tool round, from its own
 		// restored conversation
-		assertThat(agent.output("Weather in Paris?", e.getRunId())).isEqualTo("Sunny in Paris");
+		assertThat(agent.result("Weather in Paris?", e.getRunId()).output()).isEqualTo("Sunny in Paris");
 		assertThat(weatherTools.invocations).hasValue(1);
 		assertThat(chatModel.lastPrompt().getInstructions()).extracting(Message::getMessageType)
 			.containsExactly(MessageType.USER, MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL);
@@ -627,14 +628,14 @@ class CheckpointerFeatureTests {
 		Agent<String, String> agent = ChatClientAgent.builder(chatClient).enable(new CheckpointerFeature()).build();
 
 		RunException e = assertThatExceptionOfType(RunException.class)
-			.isThrownBy(() -> agent.output("Weather in Paris?"))
+			.isThrownBy(() -> agent.result("Weather in Paris?").output())
 			.withStackTraceContaining("simulated outage")
 			.actual();
 		assertThat(weatherTools.invocations).hasValue(1);
 
 		// Re-run: the turn resumes after the completed tool round, the tool is not
 		// executed again
-		assertThat(agent.output("Weather in Paris?", e.getRunId())).isEqualTo("Sunny in Paris");
+		assertThat(agent.result("Weather in Paris?", e.getRunId()).output()).isEqualTo("Sunny in Paris");
 		assertThat(weatherTools.invocations).hasValue(1);
 		assertThat(chatModel.lastPrompt().getInstructions()).extracting(Message::getMessageType)
 			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL);
@@ -663,13 +664,14 @@ class CheckpointerFeatureTests {
 			.build();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
-			.isThrownBy(() -> agent.output("Weather in Paris?"))
+			.isThrownBy(() -> agent.result("Weather in Paris?").output())
 			.actual();
 		assertThat(e.getPayload()).isEqualTo("Approve getWeather?");
 		assertThat(weatherTools.invocations).hasValue(0);
 
 		// Resume: the tool calls requested by the model are restored from the checkpoint
-		assertThat(agent.resumeOutput("Weather in Paris?", e.getRunId(), "approved")).isEqualTo("Sunny in Paris");
+		assertThat(agent.resumeResult("Weather in Paris?", e.getRunId(), "approved").output())
+			.isEqualTo("Sunny in Paris");
 		assertThat(approvals).containsExactly("approved");
 		assertThat(weatherTools.invocations).hasValue(1);
 		assertThat(chatModel.getPrompts()).hasSize(2);
@@ -703,12 +705,12 @@ class CheckpointerFeatureTests {
 		Agent<String, String> agent = GraphAgent.builder(graph).enable(new CheckpointerFeature()).build();
 
 		RunException e = assertThatExceptionOfType(RunException.class)
-			.isThrownBy(() -> agent.output("Weather in Paris?"))
+			.isThrownBy(() -> agent.result("Weather in Paris?").output())
 			.withStackTraceContaining("simulated outage")
 			.actual();
 		// Re-run: the graph teleports to the nested agent, which resumes its turn
 		// after the tool round
-		assertThat(agent.output("Weather in Paris?", e.getRunId())).isEqualTo("Sunny in Paris");
+		assertThat(agent.result("Weather in Paris?", e.getRunId()).output()).isEqualTo("Sunny in Paris");
 		assertThat(weatherTools.invocations).hasValue(1);
 		assertThat(chatModel.lastPrompt().getInstructions()).extracting(Message::getMessageType)
 			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL);
@@ -739,12 +741,13 @@ class CheckpointerFeatureTests {
 			})
 			.build();
 
-		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output("Forecast?"))
+		RunException e = assertThatExceptionOfType(RunException.class)
+			.isThrownBy(() -> agent.result("Forecast?").output())
 			.withStackTraceContaining("simulated crash")
 			.actual();
 
 		// Re-run: the loop ends with the deserialized answer
-		assertThat(agent.output("Forecast?", e.getRunId())).isEqualTo(new Forecast("Paris", true));
+		assertThat(agent.result("Forecast?", e.getRunId()).output()).isEqualTo(new Forecast("Paris", true));
 		assertThat(chatModel.getPrompts()).hasSize(2);
 	}
 
@@ -834,7 +837,7 @@ class CheckpointerFeatureTests {
 			})
 			.build();
 
-		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output("hello"))
+		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("hello").output())
 			.withStackTraceContaining("simulated crash inside the nested agent")
 			.actual();
 		// The nodes of the nested agent see the override, the outer context is untouched
@@ -845,7 +848,7 @@ class CheckpointerFeatureTests {
 		entered.clear();
 
 		crash.set(false);
-		assertThat(agent.output("hello", e.getRunId())).isEqualTo("bonjour");
+		assertThat(agent.result("hello", e.getRunId()).output()).isEqualTo("bonjour");
 		assertThat(nestedModel.getPrompts()).hasSize(1);
 		assertThat(entered).containsExactly("nested label=unit", "nested/flaky label=nested(unit)",
 				"nested/report label=nested(unit)", "after label=unit");
@@ -890,13 +893,13 @@ class CheckpointerFeatureTests {
 				.build(g -> g.edge(g.start, nested).edge(nested, g.end)))
 			.build();
 
-		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output(7))
+		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(7).output())
 			.withStackTraceContaining("simulated crash inside the nested agent")
 			.actual();
 		crash.set(false);
 
 		assertThat(checkpointer.getLatestSnapshot(e.getRunId())).isNull();
-		assertThat(agent.output(7, e.getRunId())).isEqualTo(49);
+		assertThat(agent.result(7, e.getRunId()).output()).isEqualTo(49);
 		assertThat(expensiveRuns).hasValue(2);
 	}
 
@@ -910,22 +913,22 @@ class CheckpointerFeatureTests {
 		AtomicInteger firstRuns = new AtomicInteger();
 		AtomicBoolean crash = new AtomicBoolean(true);
 		Agent<Integer, Integer> exceeding = crashingNestedAgent(2, firstRuns, crash);
-		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> exceeding.output(0))
+		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> exceeding.result(0).output())
 			.withStackTraceContaining("simulated crash inside the nested agent")
 			.actual();
 		crash.set(false);
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> exceeding.output(0, e.getRunId()))
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> exceeding.result(0, e.getRunId()).output())
 			.havingRootCause()
 			.withMessage("Graph exceeded max iteration: 2");
 		assertThat(firstRuns).hasValue(1);
 
 		crash.set(true);
 		Agent<Integer, Integer> fitting = crashingNestedAgent(3, firstRuns, crash);
-		RunException e2 = assertThatExceptionOfType(RunException.class).isThrownBy(() -> fitting.output(0))
+		RunException e2 = assertThatExceptionOfType(RunException.class).isThrownBy(() -> fitting.result(0).output())
 			.withStackTraceContaining("simulated crash inside the nested agent")
 			.actual();
 		crash.set(false);
-		assertThat(fitting.output(0, e2.getRunId())).isEqualTo(3);
+		assertThat(fitting.result(0, e2.getRunId()).output()).isEqualTo(3);
 		assertThat(firstRuns).hasValue(2);
 	}
 
@@ -941,7 +944,7 @@ class CheckpointerFeatureTests {
 			.enable(new CheckpointerFeature())
 			.build();
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.output("hello"))
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("hello").output())
 			.havingRootCause()
 			.isInstanceOf(IllegalStateException.class)
 			.withMessage("Only one CheckpointerFeature can be enabled on an agent");

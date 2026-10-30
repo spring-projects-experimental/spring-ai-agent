@@ -27,6 +27,13 @@ import org.springframework.ai.chat.metadata.Usage;
  * {@link AgentRun#result()}: its output, along with the conversation and the usage of the
  * run.
  * <p>
+ * The result of an agent nested in another one, returned by
+ * {@link Agent#result(Object, ExecutionContext, String, ExecutionContextPropagation)}, is
+ * made of the run identification it shares with its parent context, and of the
+ * conversation and the usage of its nested context: depending on the
+ * {@link ExecutionContextPropagation}, its messages thus include the ones it started
+ * from, for instance a copy of the parent conversation.
+ * <p>
  * The {@link #usage() usage} is the one of the whole run, kept in its checkpoints: the
  * result of a run resumed from a checkpoint covers what happened before it resumed too.
  * Model calls whose work was lost to a crash, after the last checkpoint, are not counted,
@@ -55,7 +62,8 @@ public record AgentRunResult<O>(RunIdentification runId, O output, List<Message>
 	}
 
 	/**
-	 * The result of a run completed on the given root context, with the given output.
+	 * The result of a run completed on the given root or nested context, with the given
+	 * output.
 	 */
 	static <O> AgentRunResult<O> of(ExecutionContext context, O output) {
 		return new AgentRunResult<>(context.getRunId(), output, context.getConversation().getMessages(),

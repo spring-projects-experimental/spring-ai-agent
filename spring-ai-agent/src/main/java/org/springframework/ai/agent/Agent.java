@@ -27,11 +27,10 @@ import org.springframework.core.retry.RetryTemplate;
  * <p>
  * An agent can be invoked in two ways, which run the same code:
  * <ul>
- * <li>blocking: {@link #output(Object)}, {@link #result(Object)} and their overloads run
- * the agent on the caller's thread and return its output, or its {@link AgentRunResult
- * result} with the messages and the usage of the run. The model is asked for whole
- * responses, and the {@link AgentEvent events} are only published to the listeners of the
- * {@link Feature features};</li>
+ * <li>blocking: {@link #result(Object)} and its overloads run the agent on the caller's
+ * thread and return its {@link AgentRunResult result}: its output, with the messages and
+ * the usage of the run. The model is asked for whole responses, and the {@link AgentEvent
+ * events} are only published to the listeners of the {@link Feature features};</li>
  * <li>streamed: {@link #run(Object)} and its overloads start the agent on a producer
  * thread and immediately return an {@link AgentRun}, which exposes the events of the run
  * as a stream (model response frames, messages, tool calls, node boundaries), along with
@@ -60,7 +59,7 @@ import org.springframework.core.retry.RetryTemplate;
  * A single agent instance can be invoked both sequentially and concurrently, as long as
  * concurrent invocations use different {@code sessionId}s. It can also be invoked nested
  * in another agent or graph node, see
- * {@link #output(Object, ExecutionContext, String, ExecutionContextPropagation)}.
+ * {@link #result(Object, ExecutionContext, String, ExecutionContextPropagation)}.
  * <p>
  * Implementations typically extend {@link AbstractAgent} and
  * {@link AbstractAgentBuilder}.
@@ -100,25 +99,6 @@ public interface Agent<I, O> {
 	ParameterizedTypeReference<O> getOutputType();
 
 	/**
-	 * Invoke the agent in a new session and wait for its output.
-	 * @see #result(Object, RunIdentification)
-	 */
-	default O output(I input) {
-		return output(input, RunIdentification.random());
-	}
-
-	/**
-	 * Invoke the agent with the given identification and wait for its output.
-	 * <p>
-	 * Since attempts with the same identification are attempts of the same run, this
-	 * method is a good candidate to being invoked via a {@link RetryTemplate}.
-	 * @see #result(Object, RunIdentification)
-	 */
-	default O output(I input, RunIdentification runId) {
-		return result(input, runId).output();
-	}
-
-	/**
 	 * Variant of {@link #result(Object, RunIdentification)} in a new session.
 	 */
 	default AgentRunResult<O> result(I input) {
@@ -128,6 +108,9 @@ public interface Agent<I, O> {
 	/**
 	 * Invoke the agent on the caller's thread and wait for its {@link AgentRunResult
 	 * result}: its output, along with the messages and the usage of the run.
+	 * <p>
+	 * Since attempts with the same identification are attempts of the same run, this
+	 * method is a good candidate to being invoked via a {@link RetryTemplate}.
 	 * @param input the agent input
 	 * @param runId the run identification
 	 * @return the result of the run
@@ -167,7 +150,8 @@ public interface Agent<I, O> {
 
 	/**
 	 * Invoke the agent nested in another agent or graph node, whose context is
-	 * {@code parentContext}, on the caller's thread, and return its output.
+	 * {@code parentContext}, on the caller's thread, and return its {@link AgentRunResult
+	 * result}.
 	 * <p>
 	 * The sub agent is part of the run of {@code parentContext}: it shares its run
 	 * identification, and publishes its events into the same run, including its stream if
@@ -180,7 +164,9 @@ public interface Agent<I, O> {
 	 * <p>
 	 * The conversation and attributes of the nested context are derived from
 	 * {@code parentContext} according to {@code propagation}, which also defines what is
-	 * appended to the parent conversation once the agent completes.
+	 * appended to the parent conversation once the agent completes. The messages of the
+	 * result are the ones of the conversation of the nested context, which depending on
+	 * {@code propagation} start with a copy of the parent conversation.
 	 * @param input the agent input
 	 * @param parentContext the context of the outer agent or graph node
 	 * @param name the name of the nested run, appended to the
@@ -188,26 +174,19 @@ public interface Agent<I, O> {
 	 * unique among the runs nested in it
 	 * @param propagation how the context of this run is derived from
 	 * {@code parentContext}
-	 * @return the agent output
+	 * @return the result of the nested run
 	 * @throws InteractionRequiredException if the agent requires a human interaction
 	 */
-	O output(I input, ExecutionContext parentContext, String name, ExecutionContextPropagation propagation);
+	AgentRunResult<O> result(I input, ExecutionContext parentContext, String name,
+			ExecutionContextPropagation propagation);
 
 	/**
 	 * Shortcut for
-	 * {@link #output(Object, ExecutionContext, String, ExecutionContextPropagation)
-	 * output(input, parentContext, name, ExecutionContextPropagation.DELEGATED)}.
+	 * {@link #result(Object, ExecutionContext, String, ExecutionContextPropagation)
+	 * result(input, parentContext, name, ExecutionContextPropagation.DELEGATED)}.
 	 */
-	default O output(I input, ExecutionContext parentContext, String name) {
-		return output(input, parentContext, name, ExecutionContextPropagation.DELEGATED);
-	}
-
-	/**
-	 * Variant of {@link #resumeResult(Object, RunIdentification, Object)} which only
-	 * returns the output.
-	 */
-	default <R> O resumeOutput(I input, RunIdentification runId, R value) {
-		return resumeResult(input, runId, value).output();
+	default AgentRunResult<O> result(I input, ExecutionContext parentContext, String name) {
+		return result(input, parentContext, name, ExecutionContextPropagation.DELEGATED);
 	}
 
 	/**

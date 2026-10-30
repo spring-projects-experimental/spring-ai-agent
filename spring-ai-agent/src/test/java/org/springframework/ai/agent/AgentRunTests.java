@@ -166,7 +166,7 @@ class AgentRunTests {
 		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Sunny in Paris").reply("Sunny in Paris");
 		Agent<String, String> agent = toolLoopAgent(chatModel);
 
-		String invoked = agent.output("Weather in Paris?");
+		String invoked = agent.result("Weather in Paris?").output();
 		try (AgentRun<String, String> run = agent.run("Weather in Paris?")) {
 			assertThat(run.output()).isEqualTo(invoked).isEqualTo("Sunny in Paris");
 		}
@@ -614,7 +614,7 @@ class AgentRunTests {
 			.listener(recording(observed::add))
 			.build();
 
-		assertThat(agent.output("Weather in Paris?")).isEqualTo("Sunny in Paris");
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Sunny in Paris");
 
 		// Done when output returns, with only complete frames since output does not
 		// stream
@@ -638,7 +638,7 @@ class AgentRunTests {
 		}
 		else {
 			assertThatExceptionOfType(InteractionRequiredException.class)
-				.isThrownBy(() -> agent.output("draft", runId));
+				.isThrownBy(() -> agent.result("draft", runId).output());
 		}
 		assertThat(observed).map(AgentRunTests::describe)
 			.containsExactly("RunStarted", "AgentStarted", "NodeStarted approve", "NodeFailed approve",
@@ -654,7 +654,7 @@ class AgentRunTests {
 			}
 		}
 		else {
-			assertThat(agent.resumeOutput("draft", runId, "yes")).isEqualTo("yes");
+			assertThat(agent.resumeResult("draft", runId, "yes").output()).isEqualTo("yes");
 		}
 		assertThat(observed).map(AgentRunTests::describe)
 			.containsExactly("RunStarted", "AgentStarted", "NodeStarted approve", "NodeCompleted approve",
@@ -670,7 +670,7 @@ class AgentRunTests {
 			.listener(recording(event -> listenerThreads.add(Thread.currentThread())))
 			.build();
 
-		agent.output("Weather in Paris?");
+		agent.result("Weather in Paris?");
 
 		assertThat(listenerThreads).isNotEmpty().doesNotContain(caller);
 	}
@@ -689,7 +689,7 @@ class AgentRunTests {
 				drain(agent.run("Weather in Paris?").events());
 			}
 			else {
-				agent.output("Weather in Paris?");
+				agent.result("Weather in Paris?");
 			}
 		}).havingCause().withMessage("model down");
 		assertThat(observed).map(AgentRunTests::describe)
@@ -721,7 +721,7 @@ class AgentRunTests {
 			})
 			.build();
 
-		assertThat(agent.output("Weather in Paris?")).isEqualTo("Sunny in Paris");
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Sunny in Paris");
 
 		assertThat(listenerThreads).hasSize(2).doesNotContain(caller);
 		assertThat(events).containsExactly("completed Sunny in Paris");

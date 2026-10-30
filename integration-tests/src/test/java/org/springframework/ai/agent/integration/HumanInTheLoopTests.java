@@ -71,13 +71,14 @@ class HumanInTheLoopTests {
 		Checkpointer checkpointer = new FileCheckpointer(this.checkpoints.toFile());
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
-			.isThrownBy(() -> publisher(checkpointer).output("spring"))
+			.isThrownBy(() -> publisher(checkpointer).result("spring").output())
 			.actual();
 		// Ask a human: the payload is the question
 		assertThat(e.getPayload()).isEqualTo("Publish 'Petals wake, spring is here'?");
 
 		// ... and resume with the answer, with an agent built again like after a restart
-		Approval approval = publisher(checkpointer).resumeOutput("spring", e.getRunId(), new Approval(true, "Lovely"));
+		Approval approval = publisher(checkpointer).resumeResult("spring", e.getRunId(), new Approval(true, "Lovely"))
+			.output();
 		assertThat(approval).isEqualTo(new Approval(true, "Lovely"));
 		// The draft was not written again
 		assertThat(this.chatModel.getPrompts()).hasSize(1);

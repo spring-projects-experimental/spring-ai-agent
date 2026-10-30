@@ -108,7 +108,7 @@ class MultiAgentCompositionTests {
 
 		}).build();
 
-		assertThat(agent.output("Weather in Paris?")).isEqualTo("Approved: no umbrella needed");
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Approved: no umbrella needed");
 		assertThat(weatherTools.invocations).hasValue(1);
 		// The features of the orchestrator observed the nodes of the research graph
 		assertThat(nodePaths).containsExactly("research", "research/nodeSendInput", "research/nodeExecuteTool",
@@ -162,7 +162,7 @@ class MultiAgentCompositionTests {
 		List<String> workflowEvents = new CopyOnWriteArrayList<>();
 		Agent<String, String> workflow = GraphAgent.builder(graph).enable(new EventRecorder(workflowEvents)).build();
 
-		assertThat(workflow.output("Paris, France"))
+		assertThat(workflow.result("Paris, France").output())
 			.isEqualTo("Assistant says: No umbrella needed, it's sunny in Paris");
 		assertThat(weatherTools.invocations).hasValue(1);
 		// The features of the workflow observe its steps, and the model and tool calls of

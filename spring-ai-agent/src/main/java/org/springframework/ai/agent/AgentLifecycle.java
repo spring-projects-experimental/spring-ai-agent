@@ -104,7 +104,7 @@ public final class AgentLifecycle {
 
 	/**
 	 * Invoke a sub agent, typically from
-	 * {@link Agent#output(Object, ExecutionContext, String, ExecutionContextPropagation)}:
+	 * {@link Agent#result(Object, ExecutionContext, String, ExecutionContextPropagation)}:
 	 * create its nested context with the pipeline bound to the invocation, see
 	 * {@link ExecutionPipeline#withListeners(Function)}, then {@link #invoke invoke} it
 	 * and {@link ExecutionContextPropagation#complete complete} its propagation. A
@@ -116,22 +116,24 @@ public final class AgentLifecycle {
 	 * or a variant, given the pipeline bound to the invocation
 	 * @param input the input of the agent
 	 * @param body the execution of the agent, returning its output
-	 * @return the output of the agent
+	 * @return the result of the agent, made of its output and of the conversation and
+	 * usage of its nested context
 	 * @throws InteractionRequiredException if the agent requires a human interaction
 	 * @throws IllegalStateException if the factory does not create a
 	 * {@link ExecutionContext#isNested() nested} context
 	 */
-	public static <O> O nested(ExecutionPipeline pipeline, ExecutionContextPropagation propagation,
+	public static <O> AgentRunResult<O> nested(ExecutionPipeline pipeline, ExecutionContextPropagation propagation,
 			Function<ExecutionPipeline, ExecutionContext> contextFactory, Object input,
 			Function<ExecutionContext, O> body) {
 		return pipeline.withListeners(agentPipeline -> {
 			ExecutionContext context = contextFactory.apply(agentPipeline);
 			Assert.state(context.isNested(), () -> "The context of a nested agent must be nested: " + context);
-			return invoke(context, input, ctx -> {
-				O output = body.apply(ctx);
+			O output = invoke(context, input, ctx -> {
+				O result = body.apply(ctx);
 				propagation.complete(ctx);
-				return output;
+				return result;
 			});
+			return AgentRunResult.of(context, output);
 		});
 	}
 

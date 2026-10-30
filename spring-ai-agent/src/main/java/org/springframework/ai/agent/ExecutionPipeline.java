@@ -178,8 +178,8 @@ public final class ExecutionPipeline {
 	}
 
 	/**
-	 * Execute the blocking {@link Agent#output(Object) invocation} (or
-	 * {@link Agent#resumeOutput resumption}) of an agent, or the invocation of a nested
+	 * Execute the blocking {@link Agent#result(Object) invocation} (or
+	 * {@link Agent#resumeResult resumption}) of an agent, or the invocation of a nested
 	 * agent, with this pipeline bound to the publication of its events, like
 	 * {@link AgentRun#start(Function, RunIdentification, Object, boolean, ExecutionPipeline, AgentRun.Body)}
 	 * does for a streamed run, but without stream.

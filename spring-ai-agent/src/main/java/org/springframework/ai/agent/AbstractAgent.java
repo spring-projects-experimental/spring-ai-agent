@@ -127,7 +127,8 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 	}
 
 	@Override
-	public O output(I input, ExecutionContext parentContext, String name, ExecutionContextPropagation propagation) {
+	public AgentRunResult<O> result(I input, ExecutionContext parentContext, String name,
+			ExecutionContextPropagation propagation) {
 		return AgentLifecycle.nested(this.pipeline, propagation, agentPipeline -> {
 			ExecutionContext context = createNestedContext(parentContext, agentPipeline, name, propagation);
 			context.setAttributes(this.attributes);

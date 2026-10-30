@@ -79,9 +79,9 @@ class RunIdentityTests {
 	 */
 	@Test
 	void newRunOnTheSameSession() {
-		this.agent.output("hello", new RunIdentification(this.session, "r1"));
+		this.agent.result("hello", new RunIdentification(this.session, "r1"));
 
-		assertThat(this.agent.output("again", new RunIdentification(this.session, "r2")))
+		assertThat(this.agent.result("again", new RunIdentification(this.session, "r2")).output())
 			.isEqualTo("reply #2 after 3 message(s)");
 		assertThat(texts(this.sessions.getActiveMessages(this.session))).containsExactly("hello",
 				"reply #1 after 1 message(s)", "again", "reply #2 after 3 message(s)");
@@ -96,10 +96,10 @@ class RunIdentityTests {
 	void reattemptAfterACrash() {
 		RunIdentification attempt = new RunIdentification(this.session, "r1");
 		this.crash.set(true);
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> this.agent.output("hello", attempt))
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> this.agent.result("hello", attempt).output())
 			.withStackTraceContaining("simulated crash while publishing");
 
-		assertThat(this.agent.output("hello", attempt)).isEqualTo("reply #1 after 1 message(s)");
+		assertThat(this.agent.result("hello", attempt).output()).isEqualTo("reply #1 after 1 message(s)");
 		assertThat(this.replies).hasValue(1);
 		assertThat(texts(this.sessions.getActiveMessages(this.session))).containsExactly("hello",
 				"reply #1 after 1 message(s)");

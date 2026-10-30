@@ -84,9 +84,9 @@ class SessionFeatureTests {
 			.build();
 
 		// The parent only sees its own messages at the end
-		assertThat(parent.output("Paris, one week in October, hiking on the weekend.",
-				RunIdentification.forSession("plan-1")))
-			.isEqualTo("Trip brief: Paris, one week in October, hiking on the weekend.");
+		assertThat(parent
+			.result("Paris, one week in October, hiking on the weekend.", RunIdentification.forSession("plan-1"))
+			.output()).isEqualTo("Trip brief: Paris, one week in October, hiking on the weekend.");
 		// The packer saw the brief, the stranger did not
 		assertThat(texts(packerModel.lastPrompt().getInstructions())).containsExactly(
 				"Trip brief: Paris, one week in October, hiking on the weekend.",
@@ -104,7 +104,7 @@ class SessionFeatureTests {
 		Agent<String, String> agent = ModelGraphAgent.builder(AgentGraphs.toolCallLoop(), chatModel)
 			.enable(new SessionFeature(this.sessions, "alice"))
 			.build();
-		agent.output("I am going to Paris", RunIdentification.forSession("trip-1"));
+		agent.result("I am going to Paris", RunIdentification.forSession("trip-1"));
 
 		AgentRunResult<String> result = agent.result("What should I pack?", RunIdentification.forSession("trip-1"));
 

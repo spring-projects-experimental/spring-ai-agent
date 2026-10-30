@@ -20,6 +20,7 @@ import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.Agent;
+import org.springframework.ai.agent.AgentRunResult;
 import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.ExecutionContextPropagation;
 import org.springframework.ai.chat.model.ToolContext;
@@ -56,7 +57,7 @@ public final class AgentTools {
 	 * {@link ExecutionContext#from(java.util.Map)}), as with the tools of a
 	 * {@link org.springframework.ai.agent.ModelExecutionContext} or of a
 	 * {@link org.springframework.ai.agent.chatclient.ChatClientAgent}, the agent
-	 * {@link Agent#output(Object, ExecutionContext, String, ExecutionContextPropagation)
+	 * {@link Agent#result(Object, ExecutionContext, String, ExecutionContextPropagation)
 	 * runs nested} in it, named after the tool, with an
 	 * {@link ExecutionContextPropagation#ISOLATED isolated} conversation: it only knows
 	 * what the model passes as arguments, the features of the calling agent observe it,
@@ -108,9 +109,9 @@ public final class AgentTools {
 		public String call(String toolInput, @Nullable ToolContext toolContext) {
 			I input = jsonMapper.readValue(toolInput, this.inputType);
 			ExecutionContext context = (toolContext != null ? ExecutionContext.from(toolContext.getContext()) : null);
-			O output = (context != null ? this.agent.output(input, context, this.toolDefinition.name(),
-					ExecutionContextPropagation.ISOLATED) : this.agent.output(input));
-			return jsonMapper.writeValueAsString(output);
+			AgentRunResult<O> result = (context != null ? this.agent.result(input, context, this.toolDefinition.name(),
+					ExecutionContextPropagation.ISOLATED) : this.agent.result(input));
+			return jsonMapper.writeValueAsString(result.output());
 		}
 
 	}

@@ -74,12 +74,12 @@ class AbstractAgentTests {
 
 		assertThat(agent.getName()).isEqualTo("length");
 		assertThat(agent.getDescription()).isNull();
-		assertThat(agent.output("hello")).isEqualTo(5);
+		assertThat(agent.result("hello").output()).isEqualTo(5);
 		try (AgentRun<String, Integer> run = agent.run("hello")) {
 			assertThat(run.output()).isEqualTo(5);
 		}
 		ExecutionContext parent = ExecutionContext.root(RunIdentification.random(), ExecutionPipeline.NONE);
-		assertThat(agent.output("hello", parent, "length")).isEqualTo(5);
+		assertThat(agent.result("hello", parent, "length").output()).isEqualTo(5);
 	}
 
 	@Test
@@ -110,7 +110,7 @@ class AbstractAgentTests {
 
 		}).listener(AgentListener.of(AgentEvent.class, events::add)).build();
 
-		assertThat(agent.output("hello")).isEqualTo("hello");
+		assertThat(agent.result("hello").output()).isEqualTo("hello");
 		assertThat(calls).containsExactly("onRunStart", "onRunCompletion hello");
 		assertThat(events).map(AbstractAgentTests::describe)
 			.containsExactly("RunStarted", "AgentStarted", "Message USER", "Message ASSISTANT", "AgentCompleted hello",
@@ -132,25 +132,42 @@ class AbstractAgentTests {
 	}
 
 	@Test
-	void nestedOutput() {
+	void nestedResult() {
 		EchoAgent agent = EchoAgent.builder().attribute(TENANT, context -> "acme").build();
 		ExecutionContext parent = ExecutionContext.root(RunIdentification.random(), ExecutionPipeline.NONE);
 
-		String output = agent.output("hello", parent, "echo", ExecutionContextPropagation.DELEGATED);
+		AgentRunResult<String> result = agent.result("hello", parent, "echo", ExecutionContextPropagation.DELEGATED);
 
-		assertThat(output).isEqualTo("acme: hello");
+		assertThat(result.runId()).isEqualTo(parent.getRunId());
+		assertThat(result.output()).isEqualTo("acme: hello");
+		assertThat(result.messages()).map(Message::getText).containsExactly("hello", "acme: hello");
 		assertThat(parent.getConversation().getMessages()).map(Message::getText)
 			.containsExactly("hello", "acme: hello");
 		assertThat(parent.getAttribute(TENANT)).isNull();
 	}
 
 	@Test
-	void nestedOutputPublishesAgentLifecycleEvents() {
+	void nestedResultMessagesDependOnPropagation() {
+		EchoAgent agent = EchoAgent.builder().build();
+		ExecutionContext parent = ExecutionContext.root(RunIdentification.random(), ExecutionPipeline.NONE);
+		parent.getConversation().appendMessages(List.of(new UserMessage("earlier")));
+
+		AgentRunResult<String> forked = agent.result("hello", parent, "forked", ExecutionContextPropagation.FORKED);
+		AgentRunResult<String> isolated = agent.result("hello", parent, "isolated",
+				ExecutionContextPropagation.ISOLATED);
+
+		assertThat(forked.messages()).map(Message::getText).containsExactly("earlier", "hello", "hello");
+		assertThat(isolated.messages()).map(Message::getText).containsExactly("hello", "hello");
+		assertThat(parent.getConversation().getMessages()).map(Message::getText).containsExactly("earlier");
+	}
+
+	@Test
+	void nestedResultPublishesAgentLifecycleEvents() {
 		List<AgentEvent> events = new CopyOnWriteArrayList<>();
 		EchoAgent agent = EchoAgent.builder().listener(AgentListener.of(AgentEvent.class, events::add)).build();
 		ExecutionContext parent = ExecutionContext.root(RunIdentification.random(), ExecutionPipeline.NONE);
 
-		agent.output("hello", parent, "echo");
+		agent.result("hello", parent, "echo");
 
 		assertThat(events).map(AbstractAgentTests::describe)
 			.containsExactly("AgentStarted echo/", "Message USER", "Message ASSISTANT", "AgentCompleted echo/ hello");
@@ -163,7 +180,7 @@ class AbstractAgentTests {
 
 		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("hello", runId))
 			.satisfies(ex -> assertThat(ex.getPayload()).isEqualTo("Confirm?"));
-		assertThat(agent.resumeOutput("hello", runId, "yes")).isEqualTo("hello (yes)");
+		assertThat(agent.resumeResult("hello", runId, "yes").output()).isEqualTo("hello (yes)");
 	}
 
 	@Test
@@ -192,8 +209,8 @@ class AbstractAgentTests {
 			.listener(AgentListener.of(AgentEvent.class, event -> {
 			}));
 
-		assertThat(base.build().output("hello")).isEqualTo("acme: hello");
-		assertThat(copy.build().output("hello")).isEqualTo("other: hello");
+		assertThat(base.build().result("hello").output()).isEqualTo("acme: hello");
+		assertThat(copy.build().result("hello").output()).isEqualTo("other: hello");
 		assertThat(base.getName()).isEqualTo("base");
 		assertThat(base.buildPipeline()).isSameAs(ExecutionPipeline.NONE);
 	}
