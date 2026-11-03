@@ -39,12 +39,21 @@ public sealed interface AgentLifecycleEvent extends AgentEvent {
 	}
 
 	/**
-	 * An agent that starts, or is resumed, once the attributes of its context are set.
+	 * An agent that starts with an input, once the attributes of its context are set.
 	 *
 	 * @param path the path of the context of the agent
 	 * @param input the input of the agent
 	 */
 	record AgentStartedEvent(String path, Object input) implements AgentLifecycleEvent {
+	}
+
+	/**
+	 * An agent that resumes, without input, from the {@link ResumeState resume state}
+	 * pending on its context, published instead of {@link AgentStartedEvent}.
+	 *
+	 * @param path the path of the context of the agent
+	 */
+	record AgentResumedEvent(String path) implements AgentLifecycleEvent {
 	}
 
 	/**

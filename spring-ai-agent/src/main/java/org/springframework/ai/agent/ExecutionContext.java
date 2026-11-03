@@ -409,6 +409,14 @@ public class ExecutionContext {
 	}
 
 	/**
+	 * Whether a resume state is pending on this context, set by a feature or handed over
+	 * by the parent context.
+	 */
+	boolean hasResumeState() {
+		return this.resumeState != null;
+	}
+
+	/**
 	 * Set the value the run is resumed with, only consumed, with
 	 * {@link #consumeResumeValue(ParameterizedTypeReference)}, if set on the root
 	 * context.
@@ -424,13 +432,18 @@ public class ExecutionContext {
 	 * The state's child becomes the pending state, transferred to the next nested or
 	 * child context. This allows agents to resume at any nesting depth.
 	 * @return the consumed resume state, giving the {@link ResumeState#getName() step} to
-	 * resume, or {@code null} if there is no pending resume state of the given type
+	 * resume, or {@code null} if there is no pending resume state
+	 * @throws IllegalStateException if the pending resume state is not of the given type
 	 */
 	public <S extends ResumeState> @Nullable S restoreResumeState(Class<S> type) {
-		if (!type.isInstance(this.resumeState)) {
+		ResumeState pending = this.resumeState;
+		if (pending == null) {
 			return null;
 		}
-		S state = type.cast(this.resumeState);
+		Assert.state(type.isInstance(pending),
+				() -> "The resume state of the context at path '%s' of run %s is a %s, not a %s: %s".formatted(
+						getPath(), this.runId, pending.getClass().getSimpleName(), type.getSimpleName(), pending));
+		S state = type.cast(pending);
 		this.resumeState = null;
 		restoreFrom(state);
 		if (state.hasChild()) {

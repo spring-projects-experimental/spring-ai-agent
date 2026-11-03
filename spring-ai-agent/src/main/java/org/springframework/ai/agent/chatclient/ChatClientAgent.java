@@ -52,9 +52,10 @@ import org.springframework.util.Assert;
  * {@link Agent} backed by a {@link ChatClient}, including its tool loop and advisors.
  *
  * <p>
- * Each invocation appends its input to the conversation, sends it through the client, and
- * appends the reply. The client's default system text supplies the agent instructions. Do
- * not configure a memory advisor: the conversation already carries the history.
+ * A new invocation appends its input to the conversation, sends it through the client,
+ * and appends the reply. The client's default system text supplies the agent
+ * instructions. Do not configure a memory advisor: the conversation already carries the
+ * history.
  *
  * <p>
  * Model and tool calls participate in the execution pipeline. Advisors and tools can
@@ -143,20 +144,28 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 
 	@Override
 	protected O execute(I input, ExecutionContext context) {
-		Conversation conversation = context.getConversation();
-		ChatOptions options = null;
-		List<Message> inputMessages = List.of();
-		// Resume the turn after its last completed tool round: the restored conversation
-		// already contains the input, and the input itself may be irrelevant when
-		// resuming nested in a graph
-		ResumeState resumeState = context.restoreResumeState(ResumeState.class);
-		if (resumeState == null) {
-			Prompt incoming = this.toPrompt.apply(input);
-			inputMessages = incoming.getInstructions();
-			conversation.appendMessages(inputMessages);
-			options = incoming.getOptions();
-		}
+		Prompt incoming = this.toPrompt.apply(input);
+		List<Message> inputMessages = incoming.getInstructions();
+		context.getConversation().appendMessages(inputMessages);
+		return turn(inputMessages, incoming.getOptions(), context);
+	}
 
+	/**
+	 * Resume the turn after its last completed tool round.
+	 */
+	@Override
+	protected O resume(ExecutionContext context) {
+		Assert.state(context.restoreResumeState(ResumeState.class) != null,
+				"The agent has no resume state to resume from");
+		return turn(List.of(), null, context);
+	}
+
+	/**
+	 * Execute the turn on the conversation of the context, which holds its input.
+	 * @param inputMessages the input messages to publish, empty when resuming
+	 */
+	private O turn(List<Message> inputMessages, @Nullable ChatOptions options, ExecutionContext context) {
+		Conversation conversation = context.getConversation();
 		Prompt toSend = new Prompt(conversation.getMessages(), options);
 		boolean streaming = context.isStreaming();
 		// The ModelEventsAdvisor publishes the input once the first model round completes

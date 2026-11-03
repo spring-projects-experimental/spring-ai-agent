@@ -204,6 +204,31 @@ class AbstractAgentTests {
 	}
 
 	@Test
+	void resumeResultOfAnAgentThatCannotResumeFails() {
+		EchoAgent agent = EchoAgent.builder().askConfirmation().enable(new Feature() {
+
+			@Override
+			public void install(ExecutionPipeline.Builder pipeline) {
+				pipeline.installHook(new RunHook() {
+
+					@Override
+					public void onRunStart(ExecutionContext context) {
+						context.setResumeState(ResumeState.forLeaf("step", List.of(), Map.of(), null));
+					}
+
+				});
+			}
+
+		}).build();
+
+		assertThatExceptionOfType(RunException.class)
+			.isThrownBy(() -> agent.resumeResult("hello", RunIdentification.random(), "yes"))
+			.havingCause()
+			.isInstanceOf(IllegalStateException.class)
+			.withMessageContaining("cannot resume");
+	}
+
+	@Test
 	void builderCopyIsIndependent() {
 		EchoAgent.Builder base = EchoAgent.builder().name("base").attribute(TENANT, context -> "acme");
 		EchoAgent.Builder copy = new EchoAgent.Builder(base).name("copy")

@@ -164,7 +164,7 @@ A feature can implement the interfaces it needs and install itself, like `Checkp
 | Events | Published | Listener | Hook | Interceptor |
 | --- | --- | --- | --- | --- |
 | `RunStartedEvent`, `RunCompletedEvent`, `RunFailedEvent`, `RunInterruptedEvent` | By the top-level agent only, when the run starts or resumes, and when it ends | `RunListener` | `RunHook` | |
-| `AgentStartedEvent`, `AgentCompletedEvent`, `AgentFailedEvent`, `AgentInterruptedEvent` | By every agent, top-level and nested, around its invocation | `AgentLifecycleListener` | `AgentLifecycleHook` | |
+| `AgentStartedEvent`, `AgentResumedEvent`, `AgentCompletedEvent`, `AgentFailedEvent`, `AgentInterruptedEvent` | By every agent, top-level and nested, around its invocation | `AgentLifecycleListener` | `AgentLifecycleHook` | |
 | `TurnProgressedEvent` | When a `ChatClientAgent` completes a round of its tool loop | `AgentListener<TurnProgressedEvent>` | `TurnHook` | |
 | `NodeStartedEvent`, `NodeCompletedEvent`, `NodeFailedEvent` | Around each node execution | `NodeListener` | | `NodeInterceptor` |
 | `ModelCallStartedEvent`, `ModelCallCompletedEvent`, `ModelCallFailedEvent` | Around each model call | `ModelListener` | | `ModelCallInterceptor` |

@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.NodeInterceptor;
+import org.springframework.ai.agent.graph.NodeResumeState;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.model.ModelCallInterceptor;
 import org.springframework.ai.agent.serialization.SerializableStorage;
@@ -214,6 +215,17 @@ class ExecutionContextTests {
 		assertThat(root.getRoot()).isSameAs(root);
 		assertThat(nested.getRoot()).isSameAs(root);
 		assertThat(child.getRoot()).isSameAs(root);
+	}
+
+	@Test
+	void restoreResumeStateOfAnotherType() {
+		ExecutionContext context = ExecutionContext.root(new RunIdentification("s-1", "r-1"), ExecutionPipeline.NONE);
+		assertThat(context.restoreResumeState(NodeResumeState.class)).isNull();
+		context.setResumeState(ResumeState.forLeaf("step", List.of(), Map.of(), null));
+
+		assertThatIllegalStateException().isThrownBy(() -> context.restoreResumeState(NodeResumeState.class))
+			.withMessageStartingWith("The resume state of the context at path '' of run")
+			.withMessageContaining("is a ResumeState, not a NodeResumeState");
 	}
 
 	@Test

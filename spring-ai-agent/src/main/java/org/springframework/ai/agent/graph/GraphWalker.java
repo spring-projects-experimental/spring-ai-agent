@@ -16,6 +16,7 @@
 
 package org.springframework.ai.agent.graph;
 
+import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.AttributeKey;
@@ -99,10 +100,26 @@ public class GraphWalker<I, O> {
 	 * @return the output of the graph
 	 * @throws IllegalStateException if the {@link #MAX_ITERATIONS iteration budget} of
 	 * the run is exceeded
+	 * @see #resume(ExecutionContext)
 	 */
 	public O walk(I input, ExecutionContext context) {
+		return doWalk(input, context);
+	}
+
+	/**
+	 * Walk the graph from the resume state of the context, without input.
+	 * @param context the context of the walk, not reusable
+	 * @return the output of the graph
+	 * @throws IllegalStateException if the {@link #MAX_ITERATIONS iteration budget} of
+	 * the run is exceeded, or if the context has no resume state
+	 */
+	public O resume(ExecutionContext context) {
+		return doWalk(null, context);
+	}
+
+	private O doWalk(@Nullable I input, ExecutionContext context) {
 		Node<Object, Object> currentNode = (Node<Object, Object>) (Node) this.graph.getStartNode();
-		Object currentValue = input;
+		Object currentValue;
 
 		// Pick up state to resume from if it is available and "teleport" to it, restoring
 		// the storage and the conversation owned by this level: nested contexts forking
@@ -125,6 +142,11 @@ public class GraphWalker<I, O> {
 						jsonMapper.constructType(currentNode.getOutputType().getType()));
 				Assert.notNull(currentValue, "reconstructed node output cannot be null");
 			}
+		}
+		else {
+			// Only resume(ExecutionContext) walks without input
+			Assert.state(input != null, "The graph has no resume state to resume from");
+			currentValue = input;
 		}
 
 		while (true) {
@@ -178,7 +200,9 @@ public class GraphWalker<I, O> {
 	 */
 	public static void countIteration(ExecutionContext context) {
 		for (ExecutionContext current = context; current != null; current = current.getParent()) {
-			// A child context, like the one of a subgraph, is a part of the same agent
+			// Only the root context and nested contexts, one per agent, hold a count: a
+			// child context, like the one of a subgraph, is part of the agent of its
+			// parent
 			if (current.getParent() == null || current.isNested()) {
 				int maxIterations = maxIterations(current);
 				current.getStorage().update(ITERATION_KEY, 0, count -> {

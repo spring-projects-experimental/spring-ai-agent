@@ -30,9 +30,10 @@ import org.springframework.util.Assert;
  * Base class for {@link Agent} implementations with run and agent lifecycle support.
  *
  * <p>
- * Subclasses implement {@link #execute(Object, ExecutionContext)}, shared by blocking,
- * streamed, resumed, and nested invocations. Context creation may be overridden to
- * provide additional capabilities.
+ * Subclasses implement {@link #execute(Object, ExecutionContext)} and, to support
+ * resuming, {@link #resume(ExecutionContext)}. Both methods update the conversation,
+ * publish events through the pipeline, and honor {@link ExecutionContext#isStreaming()}.
+ * Context creation may be overridden to provide additional capabilities.
  *
  * @author Sebastien Deleuze
  * @param <I> the agent input type
@@ -127,7 +128,7 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 			ExecutionContext context = createNestedContext(parentContext, agentPipeline, name, propagation);
 			context.setAttributes(this.attributes);
 			return context;
-		}, input, context -> execute(input, context));
+		}, input, context -> executeOrResume(input, context));
 	}
 
 	@Override
@@ -141,16 +142,26 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 	 * Implementations update the {@link ExecutionContext#getConversation() conversation}
 	 * and publish events through the {@link ExecutionContext#getPipeline() pipeline}.
 	 * Model calls should honor {@link ExecutionContext#isStreaming()}.
-	 * <p>
-	 * Resumable implementations restore the
-	 * {@link ExecutionContext#restoreResumeState(Class) pending state} and consume the
-	 * {@link ExecutionContext#consumeResumeValue(ParameterizedTypeReference) resume
-	 * value} when continuing after an {@link InteractionRequiredException}.
 	 * @param input the agent input
 	 * @param context the execution context
 	 * @return the agent output
 	 */
 	protected abstract O execute(I input, ExecutionContext context);
+
+	/**
+	 * Resume the agent, without input, from the resume state pending on the given
+	 * context, see {@link ExecutionContext#restoreResumeState(Class)}. Throws an
+	 * {@link IllegalStateException} by default.
+	 * <p>
+	 * Consume the {@link ExecutionContext#consumeResumeValue(ParameterizedTypeReference)
+	 * resume value} when continuing after an {@link InteractionRequiredException}.
+	 * @param context the execution context
+	 * @return the agent output
+	 */
+	protected O resume(ExecutionContext context) {
+		throw new IllegalStateException("Agent " + (this.name != null ? "'" + this.name + "' " : "")
+				+ "cannot resume from its resume state at '" + context.getPath() + "'");
+	}
 
 	/**
 	 * Create the context of a top-level run, a plain
@@ -189,7 +200,14 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 		return RunLifecycle.execute(createRootContext(runIdentification, runPipeline, streaming), input, context -> {
 			context.setResumeValue(value);
 			context.setAttributes(this.attributes);
-		}, context -> execute(input, context));
+		}, context -> executeOrResume(input, context));
+	}
+
+	/**
+	 * Resume the agent if a resume state is pending, execute it otherwise.
+	 */
+	private O executeOrResume(I input, ExecutionContext context) {
+		return (context.hasResumeState() ? resume(context) : execute(input, context));
 	}
 
 }

@@ -82,6 +82,11 @@ public class GraphAgent<I, O> extends AbstractAgent<I, O> {
 		return this.walker.walk(input, context);
 	}
 
+	@Override
+	protected O resume(ExecutionContext context) {
+		return this.walker.resume(context);
+	}
+
 	/**
 	 * The graph of this agent.
 	 */

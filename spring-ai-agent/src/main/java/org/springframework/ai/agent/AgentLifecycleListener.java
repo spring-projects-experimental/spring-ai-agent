@@ -19,6 +19,7 @@ package org.springframework.ai.agent;
 import org.springframework.ai.agent.AgentLifecycleEvent.AgentCompletedEvent;
 import org.springframework.ai.agent.AgentLifecycleEvent.AgentFailedEvent;
 import org.springframework.ai.agent.AgentLifecycleEvent.AgentInterruptedEvent;
+import org.springframework.ai.agent.AgentLifecycleEvent.AgentResumedEvent;
 import org.springframework.ai.agent.AgentLifecycleEvent.AgentStartedEvent;
 
 /**
@@ -45,6 +46,9 @@ public interface AgentLifecycleListener extends AgentListener<AgentLifecycleEven
 		if (event instanceof AgentStartedEvent started) {
 			onAgentStarted(started);
 		}
+		else if (event instanceof AgentResumedEvent resumed) {
+			onAgentResumed(resumed);
+		}
 		else if (event instanceof AgentCompletedEvent completed) {
 			onAgentCompleted(completed);
 		}
@@ -57,10 +61,17 @@ public interface AgentLifecycleListener extends AgentListener<AgentLifecycleEven
 	}
 
 	/**
-	 * Called when an agent starts or is resumed.
+	 * Called when an agent starts with an input.
 	 * @param event the event
 	 */
 	default void onAgentStarted(AgentStartedEvent event) {
+	}
+
+	/**
+	 * Called when an agent resumes from a resume state, without input.
+	 * @param event the event
+	 */
+	default void onAgentResumed(AgentResumedEvent event) {
 	}
 
 	/**

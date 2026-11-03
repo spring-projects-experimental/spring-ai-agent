@@ -34,7 +34,7 @@ package org.springframework.ai.agent;
 public interface AgentLifecycleHook extends AgentHook {
 
 	/**
-	 * Invoked after context initialization, before the agent start event.
+	 * Invoked after context initialization, before the agent start or resume event.
 	 * <p>
 	 * For the top-level agent, this follows {@link RunHook#onRunStart}.
 	 * @param context the context of the agent
