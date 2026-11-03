@@ -43,6 +43,11 @@ import org.springframework.util.Assert;
  * their snapshots for resumption.
  *
  * <p>
+ * An interrupted run resumes from its latest snapshot, executing again the step that
+ * interrupted it, so it can only be resumed if a graph node or a tool round completed
+ * before the interruption.
+ *
+ * <p>
  * Enable exactly one instance on the top-level agent. Enabling this feature only on a
  * nested agent has no effect.
  *

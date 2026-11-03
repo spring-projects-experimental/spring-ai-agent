@@ -195,10 +195,12 @@ public final class AgentNodes {
 	/**
 	 * Create a node that interrupts the run with a payload derived from its input.
 	 * <p>
-	 * On resume, return the supplied value of type {@code resumeType}. The first
-	 * interrupt node reached consumes that value, regardless of nesting depth.
+	 * On resume, execute this node again and return the supplied value of type
+	 * {@code resumeType}. The value is held by the root context, so the graph can be
+	 * rebuilt before resuming, including after a restart. Resuming requires a checkpoint
+	 * saved before this node, so it cannot be the first node of the run.
 	 * @see InteractionRequiredException
-	 * @see Agent#resumeResult(Object, RunIdentification, Object)
+	 * @see Agent#resumeResult(RunIdentification, Object)
 	 */
 	public static <I, O> Node<I, O> interrupt(String name, ParameterizedTypeReference<I> inputType,
 			ParameterizedTypeReference<O> resumeType, Function<I, ?> fn) {

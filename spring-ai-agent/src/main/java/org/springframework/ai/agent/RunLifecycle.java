@@ -59,14 +59,14 @@ public final class RunLifecycle {
 	/**
 	 * Execute a top-level run or resumption on its root context.
 	 * @param context the root context of the run
-	 * @param input the agent input, published with the agent start event
+	 * @param input the agent input, or {@code null} when resuming
 	 * @param initialize context initialization after {@link RunHook#onRunStart}
 	 * @param body the agent execution
 	 * @return the result of the run
 	 * @throws RunException if the run fails
 	 * @throws InteractionRequiredException if the agent requires a human interaction
 	 */
-	public static <O> AgentRunResult<O> execute(ExecutionContext context, Object input,
+	public static <O> AgentRunResult<O> execute(ExecutionContext context, @Nullable Object input,
 			Consumer<ExecutionContext> initialize, Function<ExecutionContext, O> body) {
 		ExecutionPipeline pipeline = context.getPipeline();
 		LifecycleHooks<RunHook> hooks = new LifecycleHooks<>(pipeline, RunHook.class);

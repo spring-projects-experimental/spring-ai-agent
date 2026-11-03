@@ -289,7 +289,7 @@ public final class ExecutionPipeline {
 
 		/**
 		 * Make interrupted runs resumable, with
-		 * {@link Agent#resumeResult(Object, RunIdentification, Object)} or
+		 * {@link Agent#resumeResult(RunIdentification, Object)} or
 		 * {@link AgentRun#resume(Object)}. To be called by a feature, like
 		 * {@code CheckpointerFeature}, that persists a {@link ResumeState} at the step
 		 * that interrupted the run, and restores it with

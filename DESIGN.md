@@ -21,7 +21,7 @@
 ```java
 AgentRunResult<O> result(I input);                                              // blocking, also with a RunIdentification
 AgentRun<I, O> run(I input);                                                    // streamed, see Streaming
-<R> AgentRunResult<O> resumeResult(I input, RunIdentification runId, R value);  // resume an interrupted run
+<R> AgentRunResult<O> resumeResult(RunIdentification runId, R value);           // resume an interrupted run
 AgentRunResult<O> nestedResult(I input, ExecutionContext parent, String name, ExecutionContextPropagation propagation);  // as a sub agent
 ```
 
@@ -212,9 +212,9 @@ Interceptors wrap an operation: they can change its arguments, proceed zero, one
 
 ## Durability and human in the loop
 
-- **`CheckpointerFeature`** saves a checkpoint after each node and each turn progress, with an `InMemoryCheckpointer` or a `FileCheckpointer`. Running the same `RunIdentification` again after a crash resumes after the last completed step, inside nested graphs and agents included. The checkpoints of a run are deleted once it completes. For a `ChatClientAgent`, the `CheckpointAdvisor` appends each completed tool round to the conversation and reports a turn progress, so the tools of previous rounds are not executed again.
-- **How a run resumes**: at any nesting depth, where it left off.
-- **Human in the loop**: `AgentNodes.interrupt(..)`, or a tool throwing an `InteractionRequiredException`, pauses the run with a question. `result(..)` throws the exception, and a streamed run ends with a `RunInterruptedEvent`. `resumeResult(..)` or `AgentRun#resume(value)` resumes it with the answer, even with an agent built again after a restart. This requires a feature calling `ExecutionPipeline.Builder#resumable()` when installed, like `CheckpointerFeature`, otherwise an `IllegalStateException` is thrown.
+- **`CheckpointerFeature`** saves a checkpoint after each node and each turn progress, with an `InMemoryCheckpointer` or a `FileCheckpointer`. Running the same `RunIdentification` again after a crash resumes after the last completed step, inside nested graphs and agents included. The checkpoints of a run are deleted once it completes. An interrupted run resumes from its last checkpoint, executing again the step that interrupted it, so it can only be resumed if a graph node or a tool round completed before the interruption. For a `ChatClientAgent`, the `CheckpointAdvisor` appends each completed tool round to the conversation and reports a turn progress, so the tools of previous rounds are not executed again.
+- **How a run resumes**: at any nesting depth, where it left off. A graph follows its edges again from the output of the last completed node, so its edge conditions and transformers must be pure.
+- **Human in the loop**: `AgentNodes.interrupt(..)`, or a tool throwing an `InteractionRequiredException`, pauses the run with a question. `result(..)` throws the exception, and a streamed run ends with a `RunInterruptedEvent`. `resumeResult(runId, value)` or `AgentRun#resume(value)` resumes it with the answer, even with an agent built again after a restart. The run resumes from its last checkpoint, executing again the step that interrupted it, without its input, which requires a feature calling `ExecutionPipeline.Builder#resumable()` when installed, like `CheckpointerFeature`, otherwise an `IllegalStateException` is thrown. Each agent resuming is invoked with `AbstractAgent#resume(context)` and publishes an `AgentResumedEvent`.
 - **Conversation memory**: the `SessionFeature` keeps the main conversation in a `SessionService`, keyed by the session id, optionally compacted.
 - **Iteration budget**: the `GraphWalker.MAX_ITERATIONS` attribute bounds the node executions of an agent, nested graphs and sub agents included, to 10 by default. A sub agent can set its own budget, with its builder or, taking precedence, its propagation, but not raise the ones of the agents it runs in: a node execution counts against the budget of every agent it runs in, and executes only while each count is below its budget. The counts are restored on resume.
 
@@ -228,7 +228,7 @@ Interceptors wrap an operation: they can change its arguments, proceed zero, one
 | Runs on | The caller's thread | A producer thread owned by the run, virtual on Java 21+ |
 | Model responses | Whole | Streamed as deltas, unless `run(input, runId, false)` |
 | Interruption | Throws `InteractionRequiredException` | Ends with a `RunInterruptedEvent` |
-| Resume | `resumeResult(..)` | `AgentRun#resume(value)`, a new `AgentRun` with the same run id and input |
+| Resume | `resumeResult(runId, value)` | `AgentRun#resume(value)`, a new `AgentRun` with the same run id and input |
 
 ```java
 try (AgentRun<String, String> run = agent.run("Weather in Paris?")) {

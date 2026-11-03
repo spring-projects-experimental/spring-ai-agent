@@ -16,8 +16,11 @@
 
 package org.springframework.ai.agent;
 
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
+
+import org.jspecify.annotations.Nullable;
 
 import org.springframework.ai.agent.AgentLifecycleEvent.AgentCompletedEvent;
 import org.springframework.ai.agent.AgentLifecycleEvent.AgentFailedEvent;
@@ -60,12 +63,13 @@ public final class AgentLifecycle {
 	 * Invoke an agent on its context, already initialized, with its lifecycle hooks and
 	 * events around its execution.
 	 * @param context the context of the agent, root or nested
-	 * @param input the input of the agent, published with the {@link AgentStartedEvent}
+	 * @param input the input of the agent, published with the {@link AgentStartedEvent},
+	 * {@code null} when resuming
 	 * @param body the execution of the agent, returning its output
 	 * @return the output of the agent
 	 * @throws InteractionRequiredException if the agent requires a human interaction
 	 */
-	public static <O> O invoke(ExecutionContext context, Object input, Function<ExecutionContext, O> body) {
+	public static <O> O invoke(ExecutionContext context, @Nullable Object input, Function<ExecutionContext, O> body) {
 		ExecutionPipeline pipeline = context.getPipeline();
 		LifecycleHooks<AgentLifecycleHook> hooks = new LifecycleHooks<>(pipeline, AgentLifecycleHook.class);
 		// Before the hooks, which could restore it
@@ -73,7 +77,7 @@ public final class AgentLifecycle {
 		try {
 			hooks.start(noInterruption(context, hook -> hook.onAgentStart(context)));
 			pipeline.publish(resuming ? new AgentResumedEvent(context.getPath())
-					: new AgentStartedEvent(context.getPath(), input));
+					: new AgentStartedEvent(context.getPath(), Objects.requireNonNull(input)));
 		}
 		catch (RuntimeException ex) {
 			throw fail(context, hooks, ex);

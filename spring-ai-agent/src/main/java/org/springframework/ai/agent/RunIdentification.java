@@ -39,7 +39,7 @@ import java.util.UUID;
  * @param runId correlates the attempts of a single run, interrupted by a failure or a
  * human-in-the-loop pause, until it completes
  * @see Agent#result(Object, RunIdentification)
- * @see Agent#resumeResult(Object, RunIdentification, Object)
+ * @see Agent#resumeResult(RunIdentification, Object)
  */
 public record RunIdentification(String sessionId, String runId) {
 

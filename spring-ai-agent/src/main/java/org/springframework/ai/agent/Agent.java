@@ -90,7 +90,7 @@ public interface Agent<I, O> {
 	 * @return the result of the run
 	 * @throws RunException if the run fails
 	 * @throws InteractionRequiredException if the agent requires a human interaction, see
-	 * {@link #resumeResult(Object, RunIdentification, Object)}
+	 * {@link #resumeResult(RunIdentification, Object)}
 	 * @see RunIdentification
 	 */
 	AgentRunResult<O> result(I input, RunIdentification runId);
@@ -160,16 +160,20 @@ public interface Agent<I, O> {
 	 * Resume an interrupted run on the caller's thread and return its result.
 	 * <p>
 	 * Requires a feature making runs {@link ExecutionPipeline.Builder#resumable()
-	 * resumable}, such as {@code CheckpointerFeature}.
-	 * @param input the input of the interrupted run
+	 * resumable}, such as {@code CheckpointerFeature}. Execution resumes from the
+	 * interrupted step without supplying the original input.
 	 * @param runId the identification of the interrupted run
 	 * @param value the value expected to resume, as described by the
 	 * {@link InteractionRequiredException#getPayload() payload} of the interruption
 	 * @return the result of the run
 	 * @throws IllegalStateException if the agent has no feature making runs
 	 * {@link ExecutionPipeline.Builder#resumable() resumable}
+	 * @throws RunException if the run fails, including when it has nothing to resume
+	 * from, its cause being an {@link IllegalStateException}
+	 * @throws InteractionRequiredException if the agent requires another human
+	 * interaction
 	 * @see AgentRun#resume(Object)
 	 */
-	<R> AgentRunResult<O> resumeResult(I input, RunIdentification runId, R value);
+	<R> AgentRunResult<O> resumeResult(RunIdentification runId, R value);
 
 }

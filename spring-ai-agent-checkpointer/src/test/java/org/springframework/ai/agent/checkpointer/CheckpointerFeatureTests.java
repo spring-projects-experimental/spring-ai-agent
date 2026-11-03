@@ -38,12 +38,14 @@ import org.springframework.ai.agent.AgentEvent;
 import org.springframework.ai.agent.AgentLifecycleEvent.AgentCompletedEvent;
 import org.springframework.ai.agent.AgentLifecycleEvent.AgentResumedEvent;
 import org.springframework.ai.agent.AgentLifecycleEvent.AgentStartedEvent;
+import org.springframework.ai.agent.AgentListener;
 import org.springframework.ai.agent.AgentRun;
 import org.springframework.ai.agent.AgentRunResult;
 import org.springframework.ai.agent.AttributeKey;
 import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.ExecutionContextPropagation;
 import org.springframework.ai.agent.InteractionRequiredException;
+import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunEvent.RunCompletedEvent;
 import org.springframework.ai.agent.RunEvent.RunStartedEvent;
 import org.springframework.ai.agent.RunException;
@@ -58,6 +60,7 @@ import org.springframework.ai.agent.graph.NodeEvent.NodeCompletedEvent;
 import org.springframework.ai.agent.graph.NodeEvent.NodeStartedEvent;
 import org.springframework.ai.agent.graph.NodeInterceptor;
 import org.springframework.ai.agent.graph.NodeListener;
+import org.springframework.ai.agent.graph.NodeResumeState;
 import org.springframework.ai.agent.graph.builtins.AgentGraphs;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.serialization.SerializableStorage;
@@ -351,8 +354,111 @@ class CheckpointerFeatureTests {
 			.actual();
 		assertThat(executed.getAndSet(false)).isTrue();
 		assertThat(e.getPayload().toString()).contains("String");
-		assertThat(agent.resumeResult("hello", e.getRunId(), 18).output()).isEqualTo(18);
+		assertThat(agent.resumeResult(e.getRunId(), 18).output()).isEqualTo(18);
 		assertThat(executed.get()).isFalse();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "memory", "file" })
+	void resumesConsecutiveInterruptsEachWithItsOwnAnswer(String kind, @TempDir File dir) {
+		Checkpointer checkpointer = (kind.equals("file") ? new FileCheckpointer(dir) : new InMemoryCheckpointer());
+		Node<String, String> first = AgentNodes.interrupt("first", String.class, String.class,
+				s -> "Approve " + s + "?");
+		Node<String, String> second = AgentNodes.interrupt("second", String.class, String.class,
+				s -> "Confirm " + s + "?");
+		Graph<String, String> graph = Graph.sequence(prepare()).then(first).then(second).build();
+		// A new agent for each resumption, as after a restart of the application
+		Supplier<Agent<String, String>> agents = () -> GraphAgent.builder(graph)
+			.enable(new CheckpointerFeature(checkpointer))
+			.build();
+
+		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agents.get().result("draft"))
+			.actual();
+		assertThat(e.getPath()).isEqualTo("first");
+		assertThat(e.getPayload()).isEqualTo("Approve draft?");
+		assertThat(checkpointer.getLatestSnapshot(e.getRunId())).isInstanceOf(NodeResumeState.class)
+			.extracting(ResumeState::getName)
+			.isEqualTo("prepare");
+
+		InteractionRequiredException e2 = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agents.get().resumeResult(e.getRunId(), "approved"))
+			.actual();
+		assertThat(e2.getRunId()).isEqualTo(e.getRunId());
+		assertThat(e2.getPath()).isEqualTo("second");
+		assertThat(e2.getPayload()).isEqualTo("Confirm approved?");
+
+		assertThat(agents.get().resumeResult(e.getRunId(), "confirmed").output()).isEqualTo("confirmed");
+		assertThat(checkpointer.getLatestSnapshot(e.getRunId())).isNull();
+		assertThatExceptionOfType(RunException.class)
+			.isThrownBy(() -> agents.get().resumeResult(e.getRunId(), "confirmed"))
+			.havingCause()
+			.isInstanceOf(IllegalStateException.class)
+			.withMessageContaining("nothing to resume");
+	}
+
+	@Test
+	void resumeExecutesTheInterruptingNodeAgainWithItsInput() {
+		List<Person> inputs = new CopyOnWriteArrayList<>();
+		Node<Person, String> greet = AgentNodes.builder("greet")
+			.inputType(Person.class)
+			.outputType(String.class)
+			.action((person, ctx) -> {
+				inputs.add(person);
+				String greeting = ctx.consumeResumeValue(ParameterizedTypeReference.forType(String.class));
+				if (greeting == null) {
+					throw new InteractionRequiredException("Greeting?", ctx.getRunId(), ctx.getPath() + "greet");
+				}
+				return greeting + " " + person.firstName();
+			})
+			.build();
+		Node<Person, Person> lookup = AgentNodes.builder("lookup")
+			.inputType(Person.class)
+			.outputType(Person.class)
+			.action(person -> person)
+			.build();
+		Agent<Person, String> agent = GraphAgent.builder(Graph.sequence(lookup).then(greet).build())
+			.enable(new CheckpointerFeature())
+			.build();
+
+		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result(new Person("John", "Doe")))
+			.actual();
+
+		assertThat(agent.resumeResult(e.getRunId(), "Hello").output()).isEqualTo("Hello John");
+		assertThat(inputs).containsExactly(new Person("John", "Doe"), new Person("John", "Doe"));
+	}
+
+	@Test
+	void resumeOfARunInterruptedBeforeAnyCheckpointFails() {
+		Node<String, String> approve = AgentNodes.interrupt("approve", String.class, String.class,
+				s -> "Approve " + s + "?");
+		Agent<String, String> agent = GraphAgent.builder(Graph.sequence(approve).build())
+			.enable(new CheckpointerFeature())
+			.build();
+
+		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("draft"))
+			.actual();
+
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.resumeResult(e.getRunId(), "yes"))
+			.havingCause()
+			.isInstanceOf(IllegalStateException.class)
+			.withMessageContaining("nothing to resume");
+	}
+
+	@Test
+	void resumeOfARunNeverInterruptedFails() {
+		Agent<Integer, Integer> agent = GraphAgent.builder(Graph.sequence(step("inc", n -> n + 1)).build())
+			.enable(new CheckpointerFeature())
+			.build();
+		RunIdentification runId = RunIdentification.random();
+
+		assertThat(agent.result(1, runId).output()).isEqualTo(2);
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.resumeResult(runId, 1))
+			.havingCause()
+			.isInstanceOf(IllegalStateException.class)
+			.withMessageContaining("nothing to resume");
 	}
 
 	@Test
@@ -388,8 +494,39 @@ class CheckpointerFeatureTests {
 			.isThrownBy(() -> agent.result("hello").output())
 			.actual();
 		assertThat(executed.getAndSet(false)).isTrue();
-		assertThat(agent.resumeResult("hello", e.getRunId(), 18).output()).isEqualTo(18);
+		assertThat(agent.resumeResult(e.getRunId(), 18).output()).isEqualTo(18);
 		assertThat(executed.get()).isFalse();
+	}
+
+	@Test
+	void agentsResumingFromTheirStatePublishAgentResumedEvent() {
+		List<String> events = new CopyOnWriteArrayList<>();
+		Graph<String, String> innerGraph = Graph.sequence(prepare())
+			.then(AgentNodes.interrupt("gate", String.class, String.class, s -> "Approve " + s + "?"))
+			.build();
+		Agent<String, String> innerAgent = GraphAgent.builder(innerGraph).build();
+		Graph<String, String> outerGraph = Graph.sequence(AgentNodes.agent("inner", innerAgent)).build();
+		Agent<String, String> agent = GraphAgent.builder(outerGraph)
+			.enable(new CheckpointerFeature())
+			.listener(AgentListener.of(AgentEvent.class, event -> {
+				if (event instanceof AgentStartedEvent || event instanceof AgentResumedEvent
+						|| event instanceof NodeStartedEvent) {
+					events.add(describe(event) + "@" + event.path());
+				}
+			}))
+			.build();
+
+		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("draft"))
+			.actual();
+		assertThat(events).containsExactly("AgentStarted draft@", "NodeStarted inner draft@",
+				"AgentStarted draft@inner/", "NodeStarted prepare draft@inner/", "NodeStarted gate draft@inner/");
+		events.clear();
+		assertThat(agent.resumeResult(e.getRunId(), "yes").output()).isEqualTo("yes");
+		// The node running the sub agent is entered again without input, to resume inside
+		// it after the node it completed
+		assertThat(events).containsExactly("AgentResumed@", "NodeStarted inner <IRRELEVANT>@", "AgentResumed@inner/",
+				"NodeStarted gate draft@inner/");
 	}
 
 	@Test
@@ -424,7 +561,7 @@ class CheckpointerFeatureTests {
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
 			.isThrownBy(() -> agent.result("hello").output())
 			.actual();
-		assertThat(agent.resumeResult("hello", e.getRunId(), 18).output()).isEqualTo(18);
+		assertThat(agent.resumeResult(e.getRunId(), 18).output()).isEqualTo(18);
 		assertThat(executed).hasValue(1);
 	}
 
@@ -680,8 +817,7 @@ class CheckpointerFeatureTests {
 		assertThat(weatherTools.invocations).hasValue(0);
 
 		// Resume: the tool calls requested by the model are restored from the checkpoint
-		assertThat(agent.resumeResult("Weather in Paris?", e.getRunId(), "approved").output())
-			.isEqualTo("Sunny in Paris");
+		assertThat(agent.resumeResult(e.getRunId(), "approved").output()).isEqualTo("Sunny in Paris");
 		assertThat(approvals).containsExactly("approved");
 		assertThat(weatherTools.invocations).hasValue(1);
 		assertThat(chatModel.getPrompts()).hasSize(2);
@@ -942,6 +1078,64 @@ class CheckpointerFeatureTests {
 		assertThat(firstRuns).hasValue(2);
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = { "memory", "file" })
+	void chatClientAgentInterruptedAfterItsFirstRoundResumesWithoutItsInput(String kind, @TempDir File dir) {
+		Checkpointer checkpointer = (kind.equals("file") ? new FileCheckpointer(dir) : new InMemoryCheckpointer());
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
+			.replyWithToolCall("getWeather", "{\"city\":\"Lyon\"}")
+			.replyWithToolCall("getWeather", "{\"city\":\"Lyon\"}")
+			.reply("Sunny in Paris and Lyon");
+		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build();
+		List<String> approvals = new CopyOnWriteArrayList<>();
+		ToolCallInterceptor approval = approvalAfterTheFirstCall(approvals);
+		// A new agent for the resumption, as after a restart of the application
+		Supplier<Agent<String, String>> agents = () -> ChatClientAgent.builder(chatClient)
+			.interceptor(approval)
+			.enable(new CheckpointerFeature(checkpointer))
+			.build();
+
+		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agents.get().result("Weather in Paris and Lyon?"))
+			.actual();
+		assertThat(e.getPayload()).isEqualTo("Approve getWeather?");
+		assertThat(checkpointer.getLatestSnapshot(e.getRunId())).extracting(ResumeState::getName)
+			.isEqualTo(ChatClientAgent.TURN);
+
+		assertThat(agents.get().resumeResult(e.getRunId(), "approved").output()).isEqualTo("Sunny in Paris and Lyon");
+		assertThat(approvals).containsExactly("approved");
+		// The interrupted round is requested again from the restored conversation
+		assertThat(chatModel.getPrompts()).hasSize(4);
+		assertThat(chatModel.getPrompts().get(2).getInstructions()).extracting(Message::getMessageType)
+			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL);
+		assertThat(chatModel.getPrompts().get(2).getInstructions().get(0).getText())
+			.isEqualTo("Weather in Paris and Lyon?");
+	}
+
+	@Test
+	void chatClientAgentInterruptedAfterItsFirstRoundResumesNestedInAGraph() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
+			.replyWithToolCall("getWeather", "{\"city\":\"Lyon\"}")
+			.replyWithToolCall("getWeather", "{\"city\":\"Lyon\"}")
+			.reply("Sunny in Paris and Lyon");
+		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build();
+		List<String> approvals = new CopyOnWriteArrayList<>();
+		Agent<String, String> weather = ChatClientAgent.builder(chatClient)
+			.interceptor(approvalAfterTheFirstCall(approvals))
+			.build();
+		Agent<String, String> agent = GraphAgent.builder(Graph.sequence(AgentNodes.agent("weather", weather)).build())
+			.enable(new CheckpointerFeature())
+			.build();
+
+		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("Weather in Paris and Lyon?"))
+			.actual();
+
+		assertThat(agent.resumeResult(e.getRunId(), "approved").output()).isEqualTo("Sunny in Paris and Lyon");
+		assertThat(approvals).containsExactly("approved");
+		assertThat(chatModel.getPrompts()).hasSize(4);
+	}
+
 	@Test
 	void streamedRunResumesFromTheInterruptingNode() throws Exception {
 		List<AgentEvent> events = new CopyOnWriteArrayList<>();
@@ -958,10 +1152,17 @@ class CheckpointerFeatureTests {
 				assertThat(resumed.getInput()).isEqualTo("draft");
 				drain(resumed, events);
 			}
-			// The interrupting node runs again with the output of the node before it
+			// The interrupting node runs again with the output of the node before it, the
+			// agent resuming without the input of the run
 			assertThat(events).map(CheckpointerFeatureTests::describe)
 				.containsExactly("RunStarted", "AgentResumed", "NodeStarted approve draft", "NodeCompleted approve yes",
 						"AgentCompleted yes", "RunCompleted yes");
+			// The run completed, so there is nothing to resume anymore
+			try (AgentRun<String, String> resumed = run.resume("yes")) {
+				assertThatExceptionOfType(RunException.class).isThrownBy(resumed::output)
+					.havingCause()
+					.withMessageContaining("nothing to resume");
+			}
 		}
 	}
 
@@ -977,7 +1178,7 @@ class CheckpointerFeatureTests {
 		RunIdentification runId = RunIdentification.random();
 		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("draft", runId));
 
-		AgentRunResult<String> result = agent.resumeResult("draft", runId, "yes");
+		AgentRunResult<String> result = agent.resumeResult(runId, "yes");
 
 		assertThat(result.runId()).isEqualTo(runId);
 		assertThat(result.output()).isEqualTo("yes");
@@ -1031,6 +1232,28 @@ class CheckpointerFeatureTests {
 				.build(g -> g.edge(g.start, nested).edge(nested, g.end)))
 			.enable(new CheckpointerFeature())
 			.build();
+	}
+
+	private static ToolCallInterceptor approval(List<String> approvals) {
+		return (jp, name, arguments, context) -> {
+			String approval = context.consumeResumeValue(ParameterizedTypeReference.forType(String.class));
+			if (approval == null) {
+				throw new InteractionRequiredException("Approve " + name + "?", context.getRunId(), context.getPath());
+			}
+			approvals.add(approval);
+			return jp.proceed(name, arguments, context);
+		};
+	}
+
+	/**
+	 * A tool call interceptor letting the first tool call proceed, and interrupting the
+	 * next ones until resumed with an approval.
+	 */
+	private static ToolCallInterceptor approvalAfterTheFirstCall(List<String> approvals) {
+		AtomicInteger calls = new AtomicInteger();
+		ToolCallInterceptor approval = approval(approvals);
+		return (jp, name, arguments, context) -> (calls.getAndIncrement() == 0) ? jp.proceed(name, arguments, context)
+				: approval.aroundToolCall(jp, name, arguments, context);
 	}
 
 	/**

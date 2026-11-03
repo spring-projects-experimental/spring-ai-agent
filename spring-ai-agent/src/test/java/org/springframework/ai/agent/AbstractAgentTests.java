@@ -183,7 +183,7 @@ class AbstractAgentTests {
 		RunIdentification runId = RunIdentification.random();
 
 		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("hello", runId));
-		assertThatIllegalStateException().isThrownBy(() -> agent.resumeResult("hello", runId, "yes"))
+		assertThatIllegalStateException().isThrownBy(() -> agent.resumeResult(runId, "yes"))
 			.withMessageContaining("resumability");
 	}
 
@@ -271,10 +271,31 @@ class AbstractAgentTests {
 		}).build();
 
 		assertThatExceptionOfType(RunException.class)
-			.isThrownBy(() -> agent.resumeResult("hello", RunIdentification.random(), "yes"))
+			.isThrownBy(() -> agent.resumeResult(RunIdentification.random(), "yes"))
 			.havingCause()
 			.isInstanceOf(IllegalStateException.class)
 			.withMessageContaining("cannot resume");
+	}
+
+	@Test
+	void resumeResultWithNothingToResumeFails() {
+		List<AgentEvent> events = new CopyOnWriteArrayList<>();
+		EchoAgent agent = EchoAgent.builder().askConfirmation().enable(new Feature() {
+
+			@Override
+			public void install(ExecutionPipeline.Builder pipeline) {
+				pipeline.installListener(AgentListener.of(AgentEvent.class, events::add));
+				pipeline.resumable();
+			}
+
+		}).build();
+
+		assertThatExceptionOfType(RunException.class)
+			.isThrownBy(() -> agent.resumeResult(RunIdentification.random(), "yes"))
+			.havingCause()
+			.isInstanceOf(IllegalStateException.class)
+			.withMessageContaining("nothing to resume");
+		assertThat(events).map(AbstractAgentTests::describe).containsExactly("RunFailedEvent");
 	}
 
 	@Test

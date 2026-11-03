@@ -77,8 +77,7 @@ class HumanInTheLoopTests {
 		assertThat(e.getPayload()).isEqualTo("Publish 'Petals wake, spring is here'?");
 
 		// ... and resume with the answer, with an agent built again like after a restart
-		Approval approval = publisher(checkpointer).resumeResult("spring", e.getRunId(), new Approval(true, "Lovely"))
-			.output();
+		Approval approval = publisher(checkpointer).resumeResult(e.getRunId(), new Approval(true, "Lovely")).output();
 		assertThat(approval).isEqualTo(new Approval(true, "Lovely"));
 		// The draft was not written again
 		assertThat(this.chatModel.getPrompts()).hasSize(1);
