@@ -33,14 +33,11 @@ import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
-import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 /**
  * Tests for {@link AgentRunResult}.
@@ -123,28 +120,6 @@ class AgentRunResultTests {
 		assertThat(result.messages()).map(Message::getMessageType)
 			.containsExactly(MessageType.USER, MessageType.ASSISTANT);
 		assertUsage(result.usage(), 7, 3);
-	}
-
-	@Test
-	void resultOfAResumedRun() {
-		Node<String, String> approve = AgentNodes.interrupt("approve", String.class, String.class,
-				s -> "Approve " + s + "?");
-		Node<String, String> contribute = AgentNodes.contributeMessage("contribute", String.class, UserMessage::new);
-		Agent<String, String> agent = GraphAgent
-			.builder(Graph.builder()
-				.inputType(String.class)
-				.outputType(String.class)
-				.build(g -> g.edge(g.start, approve).edge(approve, contribute).edge(contribute, g.end)))
-			.build();
-		RunIdentification runId = RunIdentification.random();
-		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("draft", runId));
-
-		AgentRunResult<String> result = agent.resumeResult("draft", runId, "yes");
-
-		assertThat(result.runId()).isEqualTo(runId);
-		assertThat(result.output()).isEqualTo("yes");
-		assertThat(result.messages()).singleElement().extracting(Message::getText).isEqualTo("yes");
-		assertThat(result.usage()).isEqualTo(new DefaultUsage(0, 0));
 	}
 
 	private static AgentRunResult<String> result(Agent<String, String> agent, String input, RunIdentification runId,

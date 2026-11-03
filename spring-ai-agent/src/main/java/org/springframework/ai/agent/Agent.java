@@ -158,11 +158,16 @@ public interface Agent<I, O> {
 
 	/**
 	 * Resume an interrupted run on the caller's thread and return its result.
+	 * <p>
+	 * Requires a feature making runs {@link ExecutionPipeline.Builder#resumable()
+	 * resumable}, such as {@code CheckpointerFeature}.
 	 * @param input the input of the interrupted run
 	 * @param runId the identification of the interrupted run
 	 * @param value the value expected to resume, as described by the
 	 * {@link InteractionRequiredException#getPayload() payload} of the interruption
 	 * @return the result of the run
+	 * @throws IllegalStateException if the agent has no feature making runs
+	 * {@link ExecutionPipeline.Builder#resumable() resumable}
 	 * @see AgentRun#resume(Object)
 	 */
 	<R> AgentRunResult<O> resumeResult(I input, RunIdentification runId, R value);

@@ -27,24 +27,34 @@ import java.util.function.IntUnaryOperator;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
+import io.spring.streamsource.Source;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.ai.agent.Agent;
+import org.springframework.ai.agent.AgentEvent;
+import org.springframework.ai.agent.AgentLifecycleEvent.AgentCompletedEvent;
+import org.springframework.ai.agent.AgentLifecycleEvent.AgentResumedEvent;
+import org.springframework.ai.agent.AgentLifecycleEvent.AgentStartedEvent;
+import org.springframework.ai.agent.AgentRun;
 import org.springframework.ai.agent.AgentRunResult;
 import org.springframework.ai.agent.AttributeKey;
 import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.ExecutionContextPropagation;
 import org.springframework.ai.agent.InteractionRequiredException;
+import org.springframework.ai.agent.RunEvent.RunCompletedEvent;
+import org.springframework.ai.agent.RunEvent.RunStartedEvent;
 import org.springframework.ai.agent.RunException;
+import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.agent.ScriptedChatModel;
 import org.springframework.ai.agent.WeatherTools;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.GraphWalker;
 import org.springframework.ai.agent.graph.ModelGraphAgent;
+import org.springframework.ai.agent.graph.NodeEvent.NodeCompletedEvent;
 import org.springframework.ai.agent.graph.NodeEvent.NodeStartedEvent;
 import org.springframework.ai.agent.graph.NodeInterceptor;
 import org.springframework.ai.agent.graph.NodeListener;
@@ -933,6 +943,49 @@ class CheckpointerFeatureTests {
 	}
 
 	@Test
+	void streamedRunResumesFromTheInterruptingNode() throws Exception {
+		List<AgentEvent> events = new CopyOnWriteArrayList<>();
+		Node<String, String> approve = AgentNodes.interrupt("approve", String.class, String.class,
+				s -> "Approve " + s + "?");
+		Agent<String, String> agent = GraphAgent.builder(Graph.sequence(prepare()).then(approve).build())
+			.enable(new CheckpointerFeature())
+			.build();
+
+		try (AgentRun<String, String> run = agent.run("draft")) {
+			drain(run, new ArrayList<>());
+			try (AgentRun<String, String> resumed = run.resume("yes")) {
+				assertThat(resumed.getRunId()).isEqualTo(run.getRunId());
+				assertThat(resumed.getInput()).isEqualTo("draft");
+				drain(resumed, events);
+			}
+			// The interrupting node runs again with the output of the node before it
+			assertThat(events).map(CheckpointerFeatureTests::describe)
+				.containsExactly("RunStarted", "AgentResumed", "NodeStarted approve draft", "NodeCompleted approve yes",
+						"AgentCompleted yes", "RunCompleted yes");
+		}
+	}
+
+	@Test
+	void resultOfAResumedRun() {
+		Node<String, String> approve = AgentNodes.interrupt("approve", String.class, String.class,
+				s -> "Approve " + s + "?");
+		Node<String, String> contribute = AgentNodes.contributeMessage("contribute", String.class, UserMessage::new);
+		Agent<String, String> agent = GraphAgent
+			.builder(Graph.sequence(prepare()).then(approve).then(contribute).build())
+			.enable(new CheckpointerFeature())
+			.build();
+		RunIdentification runId = RunIdentification.random();
+		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("draft", runId));
+
+		AgentRunResult<String> result = agent.resumeResult("draft", runId, "yes");
+
+		assertThat(result.runId()).isEqualTo(runId);
+		assertThat(result.output()).isEqualTo("yes");
+		assertThat(result.messages()).singleElement().extracting(Message::getText).isEqualTo("yes");
+		assertThat(result.usage()).isEqualTo(new DefaultUsage(0, 0));
+	}
+
+	@Test
 	void onlyOneCheckpointerFeature() {
 		Node<String, String> echo = AgentNodes.builder("echo")
 			.inputType(String.class)
@@ -978,6 +1031,47 @@ class CheckpointerFeatureTests {
 				.build(g -> g.edge(g.start, nested).edge(nested, g.end)))
 			.enable(new CheckpointerFeature())
 			.build();
+	}
+
+	/**
+	 * A pass-through node, completing before an interrupt so that a checkpoint exists to
+	 * resume from.
+	 */
+	private static Node<String, String> prepare() {
+		return AgentNodes.builder("prepare").inputType(String.class).outputType(String.class).action(s -> s).build();
+	}
+
+	private static void drain(AgentRun<?, ?> run, List<AgentEvent> received) throws Exception {
+		try (Source<AgentEvent> events = run.events()) {
+			while (events.receiveNext()) {
+				received.add(events.next());
+			}
+		}
+	}
+
+	private static String describe(AgentEvent event) {
+		if (event instanceof RunStartedEvent) {
+			return "RunStarted";
+		}
+		if (event instanceof RunCompletedEvent e) {
+			return "RunCompleted " + e.output();
+		}
+		if (event instanceof AgentResumedEvent) {
+			return "AgentResumed";
+		}
+		if (event instanceof AgentStartedEvent e) {
+			return "AgentStarted " + e.input();
+		}
+		if (event instanceof AgentCompletedEvent e) {
+			return "AgentCompleted " + e.output();
+		}
+		if (event instanceof NodeStartedEvent e) {
+			return "NodeStarted " + e.node() + " " + e.input();
+		}
+		if (event instanceof NodeCompletedEvent e) {
+			return "NodeCompleted " + e.node() + " " + e.output();
+		}
+		return event.getClass().getSimpleName();
 	}
 
 	private static NodeListener recordEnteredNodes(List<String> entered) {

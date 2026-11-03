@@ -232,14 +232,23 @@ class AgentRunTests {
 				throw thrown.get();
 			})
 			.build();
-		Agent<String, String> agent = GraphAgent.builder(graph(ask)).build();
+		Agent<String, String> agent = GraphAgent.builder(graph(ask)).enable(new Feature() {
+
+			@Override
+			public void install(ExecutionPipeline.Builder pipeline) {
+				pipeline.resumable();
+			}
+
+		}).build();
 
 		try (AgentRun<String, String> run = agent.run("draft")) {
 			assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> consume(run, view))
 				.isSameAs(thrown.get())
 				.satisfies(ex -> assertThat(ex.getPayload()).isSameAs(question));
 			// Still resumable
-			assertThat(run.resume("yes")).isNotNull();
+			try (AgentRun<String, String> resumed = run.resume("yes")) {
+				assertThat(resumed.getRunId()).isEqualTo(run.getRunId());
+			}
 		}
 	}
 
@@ -276,27 +285,6 @@ class AgentRunTests {
 			.build();
 
 		assertThat(agent.run("Paris").output()).isSameAs(forecast);
-	}
-
-	@Test
-	void runResumedFromItsInterruption() throws Exception {
-		Agent<String, String> agent = approvalAgent(recording(event -> {
-		}));
-
-		try (AgentRun<String, String> run = agent.run("draft")) {
-			drain(run.events());
-			List<AgentEvent> events;
-			try (AgentRun<String, String> resumed = run.resume("yes")) {
-				assertThat(resumed.getRunId()).isEqualTo(run.getRunId());
-				events = drain(resumed.events());
-			}
-			assertThat(events).map(AgentRunTests::describe)
-				.containsExactly("RunStarted", "AgentStarted", "NodeStarted approve", "NodeCompleted approve",
-						"AgentCompleted yes", "RunCompleted yes");
-			try (AgentRun<String, String> resumed = run.resume("yes")) {
-				assertThat(resumed.output()).isEqualTo("yes");
-			}
-		}
 	}
 
 	@Test
@@ -622,43 +610,6 @@ class AgentRunTests {
 			.containsExactly("RunStarted", "AgentStarted", "NodeStarted nodeSendInput", "ModelCallStarted",
 					"TextComplete Sunny in Paris", "ModelCallCompleted", "Message USER", "Message ASSISTANT",
 					"NodeCompleted nodeSendInput", "AgentCompleted Sunny in Paris", "RunCompleted Sunny in Paris");
-	}
-
-	@ParameterizedTest(name = "streamed={0}")
-	@ValueSource(booleans = { false, true })
-	void listenersSeeResumedRuns(boolean streamed) throws Exception {
-		List<AgentEvent> observed = new CopyOnWriteArrayList<>();
-		Agent<String, String> agent = approvalAgent(recording(observed::add));
-		RunIdentification runId = newRunId();
-
-		AgentRun<String, String> interrupted = null;
-		if (streamed) {
-			interrupted = agent.run("draft", runId);
-			drain(interrupted.events());
-		}
-		else {
-			assertThatExceptionOfType(InteractionRequiredException.class)
-				.isThrownBy(() -> agent.result("draft", runId).output());
-		}
-		assertThat(observed).map(AgentRunTests::describe)
-			.containsExactly("RunStarted", "AgentStarted", "NodeStarted approve", "NodeFailed approve",
-					"AgentInterrupted", "RunInterrupted approve");
-		observed.clear();
-
-		if (streamed) {
-			try (AgentRun<String, String> run = interrupted.resume("yes")) {
-				assertThat(run.output()).isEqualTo("yes");
-			}
-			finally {
-				interrupted.close();
-			}
-		}
-		else {
-			assertThat(agent.resumeResult("draft", runId, "yes").output()).isEqualTo("yes");
-		}
-		assertThat(observed).map(AgentRunTests::describe)
-			.containsExactly("RunStarted", "AgentStarted", "NodeStarted approve", "NodeCompleted approve",
-					"AgentCompleted yes", "RunCompleted yes");
 	}
 
 	@Test

@@ -55,8 +55,8 @@ import org.springframework.util.Assert;
 public class CheckpointerFeature implements Feature, RunHook, TurnHook, NodeInterceptor {
 
 	/**
-	 * The feature snapshotting the run, set on the root context of each run it restores,
-	 * and inherited by the nested contexts.
+	 * The feature snapshotting the run, only set on the root context of each run it
+	 * started.
 	 */
 	private static final AttributeKey<CheckpointerFeature> ACTIVE = AttributeKey
 		.of(CheckpointerFeature.class.getName() + ".active", CheckpointerFeature.class);
@@ -82,6 +82,7 @@ public class CheckpointerFeature implements Feature, RunHook, TurnHook, NodeInte
 	public void install(ExecutionPipeline.Builder pipeline) {
 		pipeline.installHook(this);
 		pipeline.installInterceptor(this);
+		pipeline.resumable();
 	}
 
 	@Override
@@ -96,7 +97,7 @@ public class CheckpointerFeature implements Feature, RunHook, TurnHook, NodeInte
 
 	@Override
 	public void onRunCompletion(Object output, ExecutionContext context) {
-		if (isActive(context)) {
+		if (startedRun(context)) {
 			this.checkpointer.delete(context.getRunId());
 		}
 	}
@@ -104,7 +105,7 @@ public class CheckpointerFeature implements Feature, RunHook, TurnHook, NodeInte
 	@Override
 	public Object aroundNode(Joinpoint jp, Node<Object, Object> node, Object input, ExecutionContext context) {
 		Object output = jp.proceed(node, input, context);
-		if (isActive(context)) {
+		if (startedRun(context)) {
 			persistSnapshotOfSuccessfulNodeExecution(node.getName(), output, context);
 		}
 		return output;
@@ -133,17 +134,19 @@ public class CheckpointerFeature implements Feature, RunHook, TurnHook, NodeInte
 
 	@Override
 	public void onTurnProgress(String step, ExecutionContext context) {
-		if (isActive(context)) {
+		if (startedRun(context)) {
 			persistSnapshotOfTurnProgress(step, context);
 		}
 	}
 
 	/**
-	 * Whether this feature snapshots the run of the given context, which is the case if
-	 * it is enabled on the top-level agent of the run.
+	 * Whether this feature started the run of the given context, and so snapshots it,
+	 * which is the case if it is enabled on the top-level agent of the run. A nested
+	 * agent with a feature of its own, whose run hooks are never invoked, leaves
+	 * snapshotting to the one of the top-level agent, if any.
 	 */
-	private boolean isActive(ExecutionContext context) {
-		return context.getAttribute(ACTIVE) == this;
+	private boolean startedRun(ExecutionContext context) {
+		return context.getRoot().getAttribute(ACTIVE) == this;
 	}
 
 	private void persistSnapshotOfTurnProgress(String step, ExecutionContext context) {

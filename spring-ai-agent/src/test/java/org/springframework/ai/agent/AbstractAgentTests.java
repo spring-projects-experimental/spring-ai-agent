@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.spring.streamsource.Source;
 import org.junit.jupiter.api.Test;
@@ -38,6 +39,7 @@ import org.springframework.core.ParameterizedTypeReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 /**
  * Tests for {@link AbstractAgent} and {@link AbstractAgentBuilder}.
@@ -176,31 +178,77 @@ class AbstractAgentTests {
 	}
 
 	@Test
-	void resumeResult() {
+	void resumeResultWithoutResumabilityFails() {
 		EchoAgent agent = EchoAgent.builder().askConfirmation().build();
 		RunIdentification runId = RunIdentification.random();
 
-		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("hello", runId))
-			.satisfies(ex -> assertThat(ex.getPayload()).isEqualTo("Confirm?"));
-		assertThat(agent.resumeResult("hello", runId, "yes").output()).isEqualTo("hello (yes)");
+		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("hello", runId));
+		assertThatIllegalStateException().isThrownBy(() -> agent.resumeResult("hello", runId, "yes"))
+			.withMessageContaining("resumability");
 	}
 
 	@Test
-	void resumeRun() throws Exception {
+	void resumeRunWithoutResumabilityFails() throws Exception {
 		EchoAgent agent = EchoAgent.builder().askConfirmation().build();
 
-		List<AgentEvent> events = new ArrayList<>();
 		try (AgentRun<String, String> run = agent.run("hello", RunIdentification.random(), false)) {
-			drainInto(run.events(), events);
-			try (AgentRun<String, String> resumed = run.resume("yes")) {
-				drainInto(resumed.events(), events);
+			drain(run.events());
+			assertThatIllegalStateException().isThrownBy(() -> run.resume("yes")).withMessageContaining("resumability");
+		}
+	}
+
+	@Test
+	void resumeRunTwice() throws Exception {
+		List<String> calls = new CopyOnWriteArrayList<>();
+		AtomicBoolean interrupted = new AtomicBoolean();
+		ExecutionPipeline pipeline = ExecutionPipeline.builder().installHook(new RunHook() {
+
+			@Override
+			public void onRunStart(ExecutionContext context) {
+				if (interrupted.getAndSet(false)) {
+					context.setResumeState(ResumeState.forLeaf("step", List.of(), Map.of(), null));
+				}
+			}
+
+			@Override
+			public void onRunInterruption(InteractionRequiredException interruption, ExecutionContext context) {
+				interrupted.set(true);
+			}
+
+		}).resumable().build();
+		Agent<String, String> agent = new AbstractAgent<>("confirm", null, STRING, STRING, Map.of(), pipeline) {
+
+			@Override
+			protected String execute(String input, ExecutionContext context) {
+				calls.add("execute " + input + " " + context.isStreaming());
+				throw new InteractionRequiredException("Confirm?", context.getRunId(), context.getPath());
+			}
+
+			@Override
+			protected String resume(ExecutionContext context) {
+				String value = context.consumeResumeValue(STRING);
+				calls.add("resume " + value + " " + context.isStreaming());
+				if (calls.size() < 3) {
+					throw new InteractionRequiredException("Confirm again?", context.getRunId(), context.getPath());
+				}
+				return value;
+			}
+
+		};
+
+		try (AgentRun<String, String> run = agent.run("hello", RunIdentification.random(), true)) {
+			drain(run.events());
+			try (AgentRun<String, String> first = run.resume("yes")) {
+				drain(first.events());
+				try (AgentRun<String, String> second = first.resume("sure")) {
+					assertThat(second.output()).isEqualTo("sure");
+					assertThat(second.getRunId()).isEqualTo(run.getRunId());
+					assertThat(second.getInput()).isEqualTo("hello");
+					assertThat(second.isStreaming()).isTrue();
+				}
 			}
 		}
-
-		assertThat(events).map(AbstractAgentTests::describe)
-			.containsExactly("RunStarted", "AgentStarted", "Message USER", "AgentInterrupted", "RunInterrupted",
-					"RunStarted", "AgentStarted", "Message USER", "Message ASSISTANT", "AgentCompleted hello (yes)",
-					"RunCompleted hello (yes)");
+		assertThat(calls).containsExactly("execute hello true", "resume yes true", "resume sure true");
 	}
 
 	@Test
@@ -217,6 +265,7 @@ class AbstractAgentTests {
 					}
 
 				});
+				pipeline.resumable();
 			}
 
 		}).build();

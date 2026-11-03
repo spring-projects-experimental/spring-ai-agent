@@ -118,7 +118,8 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 
 	@Override
 	public AgentRun<I, O> run(I input, RunIdentification runIdentification, boolean streaming) {
-		return startRun(input, runIdentification, null, streaming);
+		return startRun(input, runIdentification, streaming,
+				(runPipeline, modelStreaming) -> doInvoke(input, runIdentification, null, runPipeline, modelStreaming));
 	}
 
 	@Override
@@ -133,6 +134,7 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 
 	@Override
 	public <R> AgentRunResult<O> resumeResult(I input, RunIdentification runId, R value) {
+		this.pipeline.assertResumable(runId);
 		return invokeObserved(input, runId, value);
 	}
 
@@ -183,11 +185,23 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 		return ExecutionContext.nested(parentContext, pipeline, name, propagation);
 	}
 
-	private <R> AgentRun<I, O> startRun(I input, RunIdentification runIdentification, @Nullable R value,
-			boolean streaming) {
-		return AgentRun.start(resumeValue -> startRun(input, runIdentification, resumeValue, streaming),
-				runIdentification, input, streaming, this.pipeline, (runPipeline, modelStreaming) -> doInvoke(input,
-						runIdentification, value, runPipeline, modelStreaming));
+	/**
+	 * Start the run resuming an interrupted one with the given value.
+	 */
+	private AgentRun<I, O> resumeRun(I input, RunIdentification runIdentification, boolean streaming, Object value) {
+		this.pipeline.assertResumable(runIdentification);
+		return startRun(input, runIdentification, streaming, (runPipeline, modelStreaming) -> doInvoke(input,
+				runIdentification, value, runPipeline, modelStreaming));
+	}
+
+	/**
+	 * Start a run executing the given body, and resumed with {@link #resumeRun} once
+	 * interrupted.
+	 */
+	private AgentRun<I, O> startRun(I input, RunIdentification runIdentification, boolean streaming,
+			AgentRun.Body<O> body) {
+		return AgentRun.start(value -> resumeRun(input, runIdentification, streaming, value), runIdentification, input,
+				streaming, this.pipeline, body);
 	}
 
 	private <R> AgentRunResult<O> invokeObserved(I input, RunIdentification runIdentification, @Nullable R value) {

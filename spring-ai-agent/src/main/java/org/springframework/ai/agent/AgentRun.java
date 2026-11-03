@@ -292,7 +292,8 @@ public final class AgentRun<I, O> implements AutoCloseable {
 	 * {@link RunInterruptedEvent#payload() payload} of the interruption
 	 * @return the new run
 	 * @throws IllegalStateException if this run did not end with an interruption, or did
-	 * not end yet
+	 * not end yet, or if the agent has no feature making runs
+	 * {@link ExecutionPipeline.Builder#resumable() resumable}
 	 */
 	public <R> AgentRun<I, O> resume(R value) {
 		Assert.state(this.interruption != null,

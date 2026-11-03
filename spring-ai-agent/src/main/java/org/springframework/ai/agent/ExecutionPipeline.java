@@ -51,7 +51,7 @@ public final class ExecutionPipeline {
 	/**
 	 * No hooks, no listeners and no interceptors.
 	 */
-	public static final ExecutionPipeline NONE = new ExecutionPipeline(null, List.of(), List.of(), List.of());
+	public static final ExecutionPipeline NONE = new ExecutionPipeline(null, List.of(), List.of(), List.of(), false);
 
 	private final @Nullable ExecutionPipeline parent;
 
@@ -61,20 +61,23 @@ public final class ExecutionPipeline {
 
 	private final List<AgentInterceptor<?>> interceptors;
 
+	private final boolean resumable;
+
 	private final @Nullable RunPublisher publisher;
 
 	private ExecutionPipeline(@Nullable ExecutionPipeline parent, List<AgentHook> hooks,
-			List<AgentListener<?>> listeners, List<AgentInterceptor<?>> interceptors) {
-		this(parent, hooks, listeners, interceptors, null);
+			List<AgentListener<?>> listeners, List<AgentInterceptor<?>> interceptors, boolean resumable) {
+		this(parent, hooks, listeners, interceptors, resumable, null);
 	}
 
 	private ExecutionPipeline(@Nullable ExecutionPipeline parent, List<AgentHook> hooks,
-			List<AgentListener<?>> listeners, List<AgentInterceptor<?>> interceptors,
+			List<AgentListener<?>> listeners, List<AgentInterceptor<?>> interceptors, boolean resumable,
 			@Nullable RunPublisher publisher) {
 		this.parent = parent;
 		this.hooks = hooks;
 		this.listeners = listeners;
 		this.interceptors = interceptors;
+		this.resumable = resumable;
 		this.publisher = publisher;
 	}
 
@@ -83,7 +86,8 @@ public final class ExecutionPipeline {
 	 * pipeline, but also honors the ones of the provided parent.
 	 */
 	ExecutionPipeline inheritingFrom(ExecutionPipeline parent) {
-		return new ExecutionPipeline(parent, this.hooks, this.listeners, this.interceptors, this.publisher);
+		return new ExecutionPipeline(parent, this.hooks, this.listeners, this.interceptors, this.resumable,
+				this.publisher);
 	}
 
 	/**
@@ -101,6 +105,7 @@ public final class ExecutionPipeline {
 		builder.hooks.addAll(this.hooks);
 		builder.listeners.addAll(this.listeners);
 		builder.interceptors.addAll(this.interceptors);
+		builder.resumable = this.resumable;
 		return builder;
 	}
 
@@ -156,6 +161,16 @@ public final class ExecutionPipeline {
 	}
 
 	/**
+	 * Assert that a feature made interrupted runs {@link Builder#resumable() resumable}.
+	 * @param runId the identification of the run to resume
+	 * @throws IllegalStateException if no feature made runs resumable
+	 */
+	void assertResumable(RunIdentification runId) {
+		Assert.state(this.resumable, () -> "Resuming run " + runId
+				+ " requires a feature supporting resumability, like CheckpointerFeature");
+	}
+
+	/**
 	 * Whether there are no hooks, no listeners and no interceptors.
 	 */
 	boolean isEmpty() {
@@ -197,7 +212,8 @@ public final class ExecutionPipeline {
 	 */
 	ExecutionPipeline forRun(@Nullable Sink<AgentEvent> streamSink) {
 		RunPublisher publisher = RunPublisher.start(this.listeners, streamSink);
-		return new ExecutionPipeline(this.parent, this.hooks, this.listeners, this.interceptors, publisher);
+		return new ExecutionPipeline(this.parent, this.hooks, this.listeners, this.interceptors, this.resumable,
+				publisher);
 	}
 
 	/**
@@ -257,6 +273,8 @@ public final class ExecutionPipeline {
 
 		private final List<AgentInterceptor<?>> interceptors = new ArrayList<>();
 
+		private boolean resumable;
+
 		private Builder() {
 		}
 
@@ -266,6 +284,19 @@ public final class ExecutionPipeline {
 		public Builder add(Feature feature) {
 			Assert.notNull(feature, "feature must not be null");
 			feature.install(this);
+			return this;
+		}
+
+		/**
+		 * Make interrupted runs resumable, with
+		 * {@link Agent#resumeResult(Object, RunIdentification, Object)} or
+		 * {@link AgentRun#resume(Object)}. To be called by a feature, like
+		 * {@code CheckpointerFeature}, that persists a {@link ResumeState} at the step
+		 * that interrupted the run, and restores it with
+		 * {@link ExecutionContext#setResumeState} in {@link RunHook#onRunStart}.
+		 */
+		public Builder resumable() {
+			this.resumable = true;
 			return this;
 		}
 
@@ -308,13 +339,14 @@ public final class ExecutionPipeline {
 			builder.hooks.addAll(this.hooks);
 			builder.listeners.addAll(this.listeners);
 			builder.interceptors.addAll(this.interceptors);
+			builder.resumable = this.resumable;
 			return builder;
 		}
 
 		public ExecutionPipeline build() {
-			return (this.hooks.isEmpty() && this.listeners.isEmpty() && this.interceptors.isEmpty() ? NONE
-					: new ExecutionPipeline(null, List.copyOf(this.hooks), List.copyOf(this.listeners),
-							List.copyOf(this.interceptors)));
+			return (this.hooks.isEmpty() && this.listeners.isEmpty() && this.interceptors.isEmpty() && !this.resumable
+					? NONE : new ExecutionPipeline(null, List.copyOf(this.hooks), List.copyOf(this.listeners),
+							List.copyOf(this.interceptors), this.resumable));
 		}
 
 	}

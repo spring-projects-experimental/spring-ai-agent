@@ -51,7 +51,6 @@ import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.model.ModelCallInterceptor;
 import org.springframework.ai.agent.model.ModelEvent.ModelCallStartedEvent;
 import org.springframework.ai.agent.model.ModelListener;
-import org.springframework.ai.agent.tools.ToolCallInterceptor;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallStartedEvent;
 import org.springframework.ai.agent.tools.ToolListener;
 import org.springframework.ai.chat.client.ChatClient;
@@ -85,7 +84,6 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.util.MimeTypeUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 /**
@@ -321,52 +319,6 @@ class ChatClientAgentTests {
 			.isEqualTo("Take sunglasses");
 		assertThat(outerMessages).hasSize(2);
 		assertThat(outerMessages.get(1).getMetadata()).containsEntry("model", "scripted");
-	}
-
-	@Test
-	void toolCallApprovalInterruptsAndResumesTheTurn() {
-		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
-			.replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
-			.reply("Sunny in Paris");
-		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build();
-		List<String> approvals = new CopyOnWriteArrayList<>();
-		Agent<String, String> agent = ChatClientAgent.builder(chatClient).interceptor(approval(approvals)).build();
-		RunIdentification runId = RunIdentification.random();
-
-		assertThatExceptionOfType(InteractionRequiredException.class)
-			.isThrownBy(() -> agent.result("Weather in Paris?", runId))
-			.satisfies(ex -> assertThat(ex.getPayload()).isEqualTo("Approve getWeather?"));
-		assertThat(agent.resumeResult("Weather in Paris?", runId, "approved").output()).isEqualTo("Sunny in Paris");
-		assertThat(approvals).containsExactly("approved");
-	}
-
-	@Test
-	void toolCallApprovalInterruptsAndResumesTheTurnNestedInAGraph() {
-		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
-			.replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
-			.reply("Sunny in Paris");
-		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build();
-		List<String> approvals = new CopyOnWriteArrayList<>();
-		Agent<String, String> weather = ChatClientAgent.builder(chatClient).interceptor(approval(approvals)).build();
-		Agent<String, String> agent = GraphAgent.builder(Graph.sequence(AgentNodes.agent("weather", weather)).build())
-			.build();
-		RunIdentification runId = RunIdentification.random();
-
-		assertThatExceptionOfType(InteractionRequiredException.class)
-			.isThrownBy(() -> agent.result("Weather in Paris?", runId));
-		assertThat(agent.resumeResult("Weather in Paris?", runId, "approved").output()).isEqualTo("Sunny in Paris");
-		assertThat(approvals).containsExactly("approved");
-	}
-
-	private static ToolCallInterceptor approval(List<String> approvals) {
-		return (jp, name, arguments, context) -> {
-			String approval = context.consumeResumeValue(ParameterizedTypeReference.forType(String.class));
-			if (approval == null) {
-				throw new InteractionRequiredException("Approve " + name + "?", context.getRunId(), context.getPath());
-			}
-			approvals.add(approval);
-			return jp.proceed(name, arguments, context);
-		};
 	}
 
 	@ParameterizedTest
