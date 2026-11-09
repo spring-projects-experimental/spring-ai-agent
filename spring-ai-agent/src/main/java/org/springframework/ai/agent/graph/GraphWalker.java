@@ -200,18 +200,13 @@ public class GraphWalker<I, O> {
 	 */
 	public static void countIteration(ExecutionContext context) {
 		for (ExecutionContext current = context; current != null; current = current.getParent()) {
-			// Only the root context and nested contexts, one per agent, hold a count: a
-			// child context, like the one of a subgraph, is part of the agent of its
-			// parent
-			if (current.getParent() == null || current.isNested()) {
-				int maxIterations = maxIterations(current);
-				current.getStorage().update(ITERATION_KEY, 0, count -> {
-					if (count >= maxIterations) {
-						throw new IllegalStateException("Graph exceeded max iteration: " + maxIterations);
-					}
-					return count + 1;
-				});
-			}
+			int maxIterations = maxIterations(current);
+			current.getStorage().update(ITERATION_KEY, 0, count -> {
+				if (count >= maxIterations) {
+					throw new IllegalStateException("Graph exceeded max iteration: " + maxIterations);
+				}
+				return count + 1;
+			});
 		}
 	}
 
