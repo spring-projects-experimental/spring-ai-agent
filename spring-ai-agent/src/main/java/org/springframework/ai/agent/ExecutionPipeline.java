@@ -161,9 +161,10 @@ public final class ExecutionPipeline {
 	}
 
 	/**
-	 * Assert that a feature made interrupted runs {@link Builder#resumable() resumable}.
+	 * Assert that the given run can be resumed, which requires an installed feature,
+	 * like {@code CheckpointerFeature}, to have called {@link Builder#resumable()}.
 	 * @param runId the identification of the run to resume
-	 * @throws IllegalStateException if no feature made runs resumable
+	 * @throws IllegalStateException if no installed feature supports resuming runs
 	 */
 	void assertResumable(RunIdentification runId) {
 		Assert.state(this.resumable, () -> "Resuming run " + runId
