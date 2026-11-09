@@ -446,6 +446,7 @@ public class ExecutionContext {
 		S state = type.cast(pending);
 		this.resumeState = null;
 		restoreFrom(state);
+		// Transferred to the next nested or child context by the constructor
 		if (state.hasChild()) {
 			this.resumeState = state.getChild();
 		}
