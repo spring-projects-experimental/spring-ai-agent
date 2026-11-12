@@ -33,7 +33,7 @@ public interface Checkpointer {
 
 	/**
 	 * Save a (possibly hierarchical) {@link ResumeState} pertaining to a given
-	 * {@link RunIdentification#runId()}.
+	 * {@link RunIdentification#runId()}, replacing the previously saved one, if any.
 	 * <p>
 	 * Implementations may also persist the {@link RunIdentification#sessionId()}, but the
 	 * key used for persistence must be based on the {@link RunIdentification#runId()}.
@@ -41,13 +41,13 @@ public interface Checkpointer {
 	void save(RunIdentification runId, ResumeState snapshot);
 
 	/**
-	 * Retrieve the latest {@link ResumeState} available for a given
+	 * Retrieve the latest {@link ResumeState} saved for a given
 	 * {@link RunIdentification#runId()}, or {@code null} if no such state exists yet.
 	 */
 	@Nullable ResumeState getLatestSnapshot(RunIdentification runId);
 
 	/**
-	 * Delete the snapshots of a given {@link RunIdentification#runId()}, if any, for
+	 * Delete the snapshot of a given {@link RunIdentification#runId()}, if any, for
 	 * example once the run completed, so that running it again starts from scratch.
 	 */
 	void delete(RunIdentification runId);

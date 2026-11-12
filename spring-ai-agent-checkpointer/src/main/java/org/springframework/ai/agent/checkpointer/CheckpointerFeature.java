@@ -39,8 +39,8 @@ import org.springframework.util.Assert;
  * <p>
  * Saves a {@link ResumeState} after each successful graph node or completed chat client
  * tool round, including nested execution. Restores the latest snapshot when a run starts
- * and deletes snapshots on successful completion. Failed and interrupted runs retain
- * their snapshots for resumption.
+ * and deletes it on successful completion. Failed and interrupted runs retain their
+ * latest snapshot for resumption.
  *
  * <p>
  * An interrupted run resumes from its latest snapshot, executing again the step that

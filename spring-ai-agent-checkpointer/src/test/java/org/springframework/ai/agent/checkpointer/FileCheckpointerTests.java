@@ -91,7 +91,7 @@ class FileCheckpointerTests {
 	}
 
 	@Test
-	void deletesTheSnapshotsOfARun(@TempDir Path dir) throws IOException {
+	void deletesTheSnapshotOfARun(@TempDir Path dir) throws IOException {
 		FileCheckpointer checkpointer = new FileCheckpointer(dir.toFile());
 		RunIdentification runId = RunIdentification.random();
 		RunIdentification otherRunId = RunIdentification.random();

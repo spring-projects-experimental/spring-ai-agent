@@ -29,19 +29,17 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
 import java.util.HexFormat;
-import java.util.List;
 
 import org.jspecify.annotations.Nullable;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunIdentification;
 
 /**
- * File-based {@link Checkpointer} storing {@link ResumeState} snapshots as JSON.
+ * File-based {@link Checkpointer} storing the latest {@link ResumeState} snapshot of each
+ * run as JSON.
  *
  * <p>
  * File names are derived from hashed session and run identifiers. Saves replace the
@@ -49,8 +47,8 @@ import org.springframework.ai.agent.RunIdentification;
  * supported.
  *
  * <p>
- * Intended for development use. Snapshot history is read on each save, and files for runs
- * that never complete require external cleanup.
+ * Intended for development use. Files for runs that never complete require external
+ * cleanup.
  *
  * @author Eric Bottard
  * @author Sebastien Deleuze
@@ -59,9 +57,6 @@ import org.springframework.ai.agent.RunIdentification;
  * @see #delete(RunIdentification)
  */
 public class FileCheckpointer implements Checkpointer {
-
-	private static final TypeReference<ArrayList<ResumeState>> SNAPSHOTS_TYPE = new TypeReference<>() {
-	};
 
 	private final Path checkpointDir;
 
@@ -80,9 +75,7 @@ public class FileCheckpointer implements Checkpointer {
 	@Override
 	public void save(RunIdentification runId, ResumeState snapshot) {
 		Path file = fileForRunId(runId);
-		List<ResumeState> snapshots = readAllSnapshots(file);
-		snapshots.add(snapshot);
-		byte[] json = this.jsonMapper.writerFor(SNAPSHOTS_TYPE).writeValueAsBytes(snapshots);
+		byte[] json = this.jsonMapper.writerFor(ResumeState.class).writeValueAsBytes(snapshot);
 		try {
 			Path temp = Files.createTempFile(this.checkpointDir, file.getFileName().toString(), ".tmp");
 			try {
@@ -103,8 +96,11 @@ public class FileCheckpointer implements Checkpointer {
 
 	@Override
 	public @Nullable ResumeState getLatestSnapshot(RunIdentification runId) {
-		List<ResumeState> snapshots = readAllSnapshots(fileForRunId(runId));
-		return snapshots.isEmpty() ? null : snapshots.get(snapshots.size() - 1);
+		Path file = fileForRunId(runId);
+		if (!Files.exists(file)) {
+			return null;
+		}
+		return this.jsonMapper.readValue(file.toFile(), ResumeState.class);
 	}
 
 	@Override
@@ -119,13 +115,6 @@ public class FileCheckpointer implements Checkpointer {
 
 	private Path fileForRunId(RunIdentification runId) {
 		return this.checkpointDir.resolve(sha256(runId.sessionId()) + "-" + sha256(runId.runId()) + ".json");
-	}
-
-	private List<ResumeState> readAllSnapshots(Path file) {
-		if (!Files.exists(file)) {
-			return new ArrayList<>();
-		}
-		return this.jsonMapper.readValue(file.toFile(), SNAPSHOTS_TYPE);
 	}
 
 	private static void move(Path source, Path target) throws IOException {
