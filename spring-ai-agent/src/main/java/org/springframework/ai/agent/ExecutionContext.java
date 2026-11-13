@@ -38,10 +38,18 @@ import org.springframework.util.Assert;
  * usage, and {@link ExecutionPipeline execution pipeline}.
  *
  * <p>
- * Contexts form a tree within a run. A {@link #nested nested context} belongs to a
- * separate agent and uses an {@link ExecutionContextPropagation} to derive its
- * conversation and attributes. A {@link #child(String) child context} represents part of
- * the same agent, such as a subgraph.
+ * Contexts form a tree within a run: the {@link #root root context} of the top-level
+ * agent, and the contexts nested in it, each with a {@link #getParent() parent}. A nested
+ * context is created for one of two purposes:
+ * <ul>
+ * <li>a subagent, another agent with its own model, tools, instructions and conversation,
+ * on a context created with
+ * {@link #nested(ExecutionContext, ExecutionPipeline, String, ExecutionContextPropagation)},
+ * whose {@link ExecutionContextPropagation} derives its conversation and attributes from
+ * its parent,</li>
+ * <li>a subgraph, a fragment of the same agent sharing its model, tools, instructions and
+ * conversation, on a context created with {@link #nested(String)}.</li>
+ * </ul>
  *
  * <p>
  * Contexts support sequential execution across threads, but not concurrent updates.
@@ -114,11 +122,11 @@ public class ExecutionContext {
 	}
 
 	/**
-	 * Constructor for nested contexts, see
+	 * Constructor for the nested contexts of subagents, see
 	 * {@link #nested(ExecutionContext, ExecutionPipeline, String, ExecutionContextPropagation)}.
 	 * @param parent the parent context
-	 * @param pipeline the pipeline of the nested context, bound to its invocation if it
-	 * has listeners, see
+	 * @param pipeline the pipeline of the nested context, bound to the invocation of the
+	 * subagent if it has listeners, see
 	 * {@link ExecutionPipeline#withListeners(java.util.function.Function)}
 	 * @param name the name of the nested context, appended to the parent
 	 * {@link #getPath() path}
@@ -131,10 +139,10 @@ public class ExecutionContext {
 	}
 
 	/**
-	 * Constructor for child contexts, see {@link #child(String)}.
+	 * Constructor for the nested contexts of subgraphs, see {@link #nested(String)}.
 	 * @param parent the parent context
-	 * @param name the name of the child context, appended to the parent {@link #getPath()
-	 * path}
+	 * @param name the name of the nested context, appended to the parent
+	 * {@link #getPath() path}
 	 */
 	protected ExecutionContext(ExecutionContext parent, String name) {
 		this(parent, parent.pipeline, parent.conversation, Map.of(), name);
@@ -179,8 +187,8 @@ public class ExecutionContext {
 	}
 
 	/**
-	 * Create a nested context, typically the context of an agent run inside another
-	 * agent.
+	 * Create a context nested in {@code parentContext} for a subagent, another agent run
+	 * inside the one of the parent context, with a conversation of its own.
 	 * @param parentContext the parent context
 	 * @param pipeline the pipeline of the nested context
 	 * @param name the name of the nested context, appended to the parent
@@ -193,17 +201,19 @@ public class ExecutionContext {
 	}
 
 	/**
-	 * Create a child context for a part of the same agent, like a
+	 * Create a context nested in this one for a fragment of the same agent, like a
 	 * {@link org.springframework.ai.agent.graph.builtins.AgentNodes#subgraph subgraph},
 	 * sharing the conversation and the pipeline of this context, and taking over its
 	 * pending resume state.
 	 * <p>
-	 * The child context is of the same kind as this context, keeping its capabilities,
+	 * The nested context is of the same kind as this context, keeping its capabilities,
 	 * e.g. the model, tools and instructions of a {@link ModelExecutionContext}:
 	 * subclasses override this method accordingly.
-	 * @param name the name of the child context, appended to the {@link #getPath() path}
+	 * @param name the name of the nested context, appended to the {@link #getPath() path}
+	 * @see #nested(ExecutionContext, ExecutionPipeline, String,
+	 * ExecutionContextPropagation)
 	 */
-	public ExecutionContext child(String name) {
+	public ExecutionContext nested(String name) {
 		return new ExecutionContext(this, name);
 	}
 
@@ -240,8 +250,8 @@ public class ExecutionContext {
 	}
 
 	/**
-	 * Return the sum of the usages of the model calls made so far on this context and its
-	 * descendant contexts, i.e. the usage of the whole run for a root context. Restored
+	 * Return the sum of the usages of the model calls made so far on this context and the
+	 * contexts nested in it, i.e. the usage of the whole run for a root context. Restored
 	 * from the checkpoint a run resumes from.
 	 */
 	public Usage getUsage() {
@@ -275,8 +285,8 @@ public class ExecutionContext {
 	/**
 	 * Return the checkpointed storage for mutable execution state.
 	 * <p>
-	 * Each root, nested, or child context has its own storage. Use {@link #getRoot()} for
-	 * state shared by the whole run.
+	 * Each root or nested context has its own storage. Use {@link #getRoot()} for state
+	 * shared by the whole run.
 	 * @see AttributeKey
 	 */
 	public SerializableStorage getStorage() {
@@ -292,6 +302,9 @@ public class ExecutionContext {
 		return JSON_MAPPER;
 	}
 
+	/**
+	 * Return the parent context, or {@code null} for the root context.
+	 */
 	public @Nullable ExecutionContext getParent() {
 		return this.parent;
 	}
@@ -301,18 +314,6 @@ public class ExecutionContext {
 	 */
 	public ExecutionContext getRoot() {
 		return this.root;
-	}
-
-	/**
-	 * Return whether this context belongs to a nested agent.
-	 * <p>
-	 * Root contexts and {@link #child(String) child contexts} return {@code false}.
-	 * @see AgentLifecycleHook
-	 */
-	public boolean isNested() {
-		// A child context shares the conversation of its parent, while every
-		// ExecutionContextPropagation creates a new one for a nested context
-		return (this.parent != null && this.conversation != this.parent.conversation);
 	}
 
 	/**
@@ -343,10 +344,11 @@ public class ExecutionContext {
 	}
 
 	/**
-	 * Set an attribute visible to this context and its descendants.
+	 * Set an attribute visible to this context and the contexts nested in it.
 	 * <p>
-	 * A value can only be set once on a given context. Nested contexts may override
-	 * inherited values. Attributes are not checkpointed and must be set again on resume.
+	 * A value can only be set once on a given context. The nested context of a subagent
+	 * may override inherited values, with its {@link ExecutionContextPropagation}.
+	 * Attributes are not checkpointed and must be set again on resume.
 	 * @throws IllegalStateException if the attribute is already set on this context, by
 	 * the agent builder, a feature or the {@link ExecutionContextPropagation}
 	 */
@@ -382,9 +384,9 @@ public class ExecutionContext {
 	}
 
 	/**
-	 * Return the path of this context, made of the names of the nested and child contexts
-	 * from the root one, each followed by {@code /}, e.g. {@code outer/research/}, empty
-	 * for a root context.
+	 * Return the path of this context, made of the names of the nested contexts from the
+	 * root one, each followed by {@code /}, e.g. {@code outer/research/}, empty for a
+	 * root context.
 	 */
 	public String getPath() {
 		if (getParent() == null) {
@@ -429,8 +431,9 @@ public class ExecutionContext {
 	 * Consume a pending state of the given type and restore its conversation, storage,
 	 * and usage, if present.
 	 * <p>
-	 * The state's child becomes the pending state, transferred to the next nested or
-	 * child context. This allows agents to resume at any nesting depth.
+	 * The {@link ResumeState#getChild() child state}, the one of the next nesting level,
+	 * becomes the pending state, transferred to the next nested context, of a subgraph or
+	 * of a subagent. This allows agents to resume at any nesting depth.
 	 * @return the consumed resume state, giving the {@link ResumeState#getName() step} to
 	 * resume, or {@code null} if there is no pending resume state
 	 * @throws IllegalStateException if the pending resume state is not of the given type
@@ -446,7 +449,7 @@ public class ExecutionContext {
 		S state = type.cast(pending);
 		this.resumeState = null;
 		restoreFrom(state);
-		// Transferred to the next nested or child context by the constructor
+		// Transferred to the next nested context by the constructor
 		if (state.hasChild()) {
 			this.resumeState = state.getChild();
 		}

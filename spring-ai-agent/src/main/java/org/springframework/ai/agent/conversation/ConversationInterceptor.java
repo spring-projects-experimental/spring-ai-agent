@@ -26,8 +26,8 @@ import org.springframework.ai.chat.messages.Message;
 /**
  * An {@link AgentInterceptor} wrapping the updates of the main {@link Conversation} of a
  * run, for instance to persist or compact it, subgraphs included. The private
- * conversations of sub agents are not intercepted, only the request and final answer a
- * {@link ExecutionContextPropagation#DELEGATED delegated} sub agent appends to the main
+ * conversations of subagents are not intercepted, only the request and final answer a
+ * {@link ExecutionContextPropagation#DELEGATED delegated} subagent appends to the main
  * conversation when it completes, see {@link ExecutionContextPropagation}.
  *
  * @author Sebastien Deleuze

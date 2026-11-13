@@ -17,11 +17,14 @@
 package org.springframework.ai.agent;
 
 /**
- * Lifecycle event for an agent invocation, including nested agents.
+ * Lifecycle event for an agent invocation, the top-level agent and subagents.
  *
  * <p>
- * Use {@link #isNested()} to select nested invocations. These events do not terminate the
- * run's event stream.
+ * The {@link #path() path} of the event is the one of the context of the agent: empty for
+ * the top-level agent, running on the {@link ExecutionContext#getRoot() root context},
+ * and not empty for a subagent, running on a nested context. A subgraph is part of its
+ * agent and publishes no lifecycle event. These events do not terminate the run's event
+ * stream.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard
@@ -30,13 +33,6 @@ package org.springframework.ai.agent;
  * @see RunEvent
  */
 public sealed interface AgentLifecycleEvent extends AgentEvent {
-
-	/**
-	 * Return whether the event belongs to a nested agent.
-	 */
-	default boolean isNested() {
-		return !path().isEmpty();
-	}
 
 	/**
 	 * An agent that starts with an input, once the attributes of its context are set.

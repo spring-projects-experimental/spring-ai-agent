@@ -60,7 +60,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 /**
  * The typical nesting: a graph based owner agent running other agents as nodes of its
- * graph with {@link AgentNodes#agent}, each under its own
+ * graph with {@link AgentNodes#subAgent}, each under its own
  * {@link ExecutionContextPropagation}.
  * <p>
  * The owner, a model-aware graph agent with its model, tools and a {@code role}
@@ -174,7 +174,8 @@ class TripPlannerTests {
 		Agent<String, String> researcher = ModelGraphAgent.builder(AgentGraphs.toolCallLoop(), researcherModel)
 			.toolCallbacks(weather(), events(eventSearches))
 			.build();
-		Node<String, String> research = AgentNodes.agent("research", researcher, ExecutionContextPropagation.ISOLATED);
+		Node<String, String> research = AgentNodes.subAgent("research", researcher,
+				ExecutionContextPropagation.ISOLATED);
 
 		// 2. The packer, a ChatClient agent whose advisor reads the role of the run
 		ChatClient packerClient = ChatClient.builder(packerModel).defaultAdvisors(new RoleAdvisor(roles)).build();
@@ -185,7 +186,7 @@ class TripPlannerTests {
 			.messages(parent -> List.of(new SystemMessage("Context from earlier steps:\n" + contents(parent))))
 			.attributeValue(ROLE, "packing assistant")
 			.build();
-		Node<String, String> pack = AgentNodes.agent("pack", packer, packingPropagation);
+		Node<String, String> pack = AgentNodes.subAgent("pack", packer, packingPropagation);
 
 		// 3. The owner's graph: research -> noteResearch -> pack -> notePacking -> brief
 		Node<String, String> noteResearch = AgentNodes.contributeMessage("noteResearch", String.class,

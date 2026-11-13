@@ -32,14 +32,14 @@ import org.springframework.util.Assert;
 
 /**
  * The list of messages exchanged with model(s) during a run, shared by the parts of an
- * agent: its {@link ExecutionContext} and the {@link ExecutionContext#child(String)
- * child} contexts of its subgraphs. A sub agent always has a conversation of its own,
+ * agent: its {@link ExecutionContext} and the {@link ExecutionContext#nested(String)
+ * nested} contexts of its subgraphs. A subagent always has a conversation of its own,
  * derived from the parent one according to an {@link ExecutionContextPropagation}.
  * <p>
  * Updates of the main conversation of a run go through the
  * {@link ConversationInterceptor}s of the run. The {@link #fork() forked},
- * {@link #isolated() isolated} and {@link #seeded(List) seeded} conversations of sub
- * agents are private and not intercepted.
+ * {@link #isolated() isolated} and {@link #seeded(List) seeded} conversations of
+ * subagents are private and not intercepted.
  * <p>
  * Updates are serialized, so that concurrent appends are never lost, while reads never
  * block.

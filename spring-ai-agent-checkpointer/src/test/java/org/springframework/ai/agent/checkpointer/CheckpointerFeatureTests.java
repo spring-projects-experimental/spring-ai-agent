@@ -236,7 +236,7 @@ class CheckpointerFeatureTests {
 			.outputType(String.class)
 			.build(g -> g.edge(g.start, llm).edge(llm, mayFail).edge(mayFail, g.end));
 		ScriptedChatModel chatModel = new ScriptedChatModel().usage(10, 5).reply("Sunny in Paris");
-		Node<String, String> research = AgentNodes.agent("research",
+		Node<String, String> research = AgentNodes.subAgent("research",
 				ModelGraphAgent.builder(researchGraph, chatModel).build());
 		Graph<String, String> graph = Graph.builder()
 			.inputType(String.class)
@@ -252,7 +252,7 @@ class CheckpointerFeatureTests {
 		AgentRunResult<String> result = agent.result("Weather in Paris?", e.getRunId());
 
 		assertThat(result.output()).isEqualTo("Sunny in Paris");
-		// The model was called once, before the crash, by the sub-agent
+		// The model was called once, before the crash, by the subagent
 		assertThat(chatModel.getPrompts()).hasSize(1);
 		assertThat(researchUsage.get()).isEqualTo(new DefaultUsage(10, 5));
 		assertThat(result.usage()).isEqualTo(new DefaultUsage(10, 5));
@@ -485,7 +485,7 @@ class CheckpointerFeatureTests {
 			.inputType(Object.class)
 			.outputType(Integer.class)
 			.build(g -> {
-				Node<Object, Integer> inner = AgentNodes.agent("inner", innerAgent);
+				Node<Object, Integer> inner = AgentNodes.subAgent("inner", innerAgent);
 				g.edge(g.start, inner).edge(inner, g.end);
 			});
 		Agent<Object, Integer> agent = GraphAgent.builder(outerGraph).enable(new CheckpointerFeature()).build();
@@ -505,7 +505,7 @@ class CheckpointerFeatureTests {
 			.then(AgentNodes.interrupt("gate", String.class, String.class, s -> "Approve " + s + "?"))
 			.build();
 		Agent<String, String> innerAgent = GraphAgent.builder(innerGraph).build();
-		Graph<String, String> outerGraph = Graph.sequence(AgentNodes.agent("inner", innerAgent)).build();
+		Graph<String, String> outerGraph = Graph.sequence(AgentNodes.subAgent("inner", innerAgent)).build();
 		Agent<String, String> agent = GraphAgent.builder(outerGraph)
 			.enable(new CheckpointerFeature())
 			.listener(AgentListener.of(AgentEvent.class, event -> {
@@ -523,7 +523,7 @@ class CheckpointerFeatureTests {
 				"AgentStarted draft@inner/", "NodeStarted prepare draft@inner/", "NodeStarted gate draft@inner/");
 		events.clear();
 		assertThat(agent.resumeResult(e.getRunId(), "yes").output()).isEqualTo("yes");
-		// The node running the sub agent is entered again without input, to resume inside
+		// The node running the subagent is entered again without input, to resume inside
 		// it after the node it completed
 		assertThat(events).containsExactly("AgentResumed@", "NodeStarted inner <IRRELEVANT>@", "AgentResumed@inner/",
 				"NodeStarted gate draft@inner/");
@@ -553,7 +553,7 @@ class CheckpointerFeatureTests {
 						return i;
 					})
 					.build();
-				Node<Object, Integer> inner = AgentNodes.agent("inner", innerAgent);
+				Node<Object, Integer> inner = AgentNodes.subAgent("inner", innerAgent);
 				g.edge(g.start, execWitness).edge(execWitness, inner).edge(inner, g.end);
 			});
 		Agent<Object, Integer> agent = GraphAgent.builder(outerGraph).enable(new CheckpointerFeature()).build();
@@ -592,7 +592,7 @@ class CheckpointerFeatureTests {
 			.inputType(Integer.class)
 			.outputType(Integer.class)
 			.build(g -> {
-				var inner = AgentNodes.agent("inner", innerAgent);
+				var inner = AgentNodes.subAgent("inner", innerAgent);
 				g.edge(g.start, inner).edge(inner, length).edge(length, g.end);
 			});
 		Agent<Integer, Integer> agent = GraphAgent.builder(outerGraph).enable(new CheckpointerFeature()).build();
@@ -704,7 +704,7 @@ class CheckpointerFeatureTests {
 			})
 			.build();
 		Graph<String, String> outerGraph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
-			var research = AgentNodes.agent("research", innerAgent, ExecutionContextPropagation.FORKED);
+			var research = AgentNodes.subAgent("research", innerAgent, ExecutionContextPropagation.FORKED);
 			g.edge(g.start, research).edge(research, check).edge(check, g.end);
 		});
 		Agent<String, String> agent = GraphAgent.builder(outerGraph).enable(new CheckpointerFeature()).build();
@@ -713,7 +713,7 @@ class CheckpointerFeatureTests {
 			.isThrownBy(() -> agent.result("Weather in Paris?").output())
 			.withMessageContaining("simulated failure")
 			.actual();
-		// Re-run: the forked conversation of the nested agent is restored
+		// Re-run: the forked conversation of the subagent is restored
 		fail.set(false);
 		assertThat(agent.result("Weather in Paris?", e.getRunId()).output()).isEqualTo("Rainy tomorrow");
 		assertThat(chatModel.lastPrompt().getInstructions()).extracting(Message::getText)
@@ -744,7 +744,7 @@ class CheckpointerFeatureTests {
 			})
 			.build();
 		Graph<String, String> graph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
-			var research = AgentNodes.agent("research", researcher);
+			var research = AgentNodes.subAgent("research", researcher);
 			g.edge(g.start, brief).edge(brief, research).edge(research, check).edge(check, g.end);
 		});
 		Agent<String, String> agent = GraphAgent.builder(graph).enable(new CheckpointerFeature()).build();
@@ -753,14 +753,14 @@ class CheckpointerFeatureTests {
 			.isThrownBy(() -> agent.result("Weather in Paris?").output())
 			.withStackTraceContaining("simulated outage")
 			.actual();
-		// Re-run: the nested agent resumes after its tool round, from its own
+		// Re-run: the subagent resumes after its tool round, from its own
 		// restored conversation
 		assertThat(agent.result("Weather in Paris?", e.getRunId()).output()).isEqualTo("Sunny in Paris");
 		assertThat(weatherTools.invocations).hasValue(1);
 		assertThat(chatModel.lastPrompt().getInstructions()).extracting(Message::getMessageType)
 			.containsExactly(MessageType.USER, MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL);
 		// The conversation of the outer agent only gets the request and final answer
-		// of the nested agent, once
+		// of the subagent, once
 		assertThat(outerMessages.get()).extracting(Message::getText)
 			.containsExactly("The user plans a day in Paris", "Weather in Paris?", "Sunny in Paris");
 	}
@@ -845,7 +845,7 @@ class CheckpointerFeatureTests {
 			})
 			.build();
 		Graph<String, String> graph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
-			var research = AgentNodes.agent("research", researcher);
+			var research = AgentNodes.subAgent("research", researcher);
 			g.edge(g.start, research).edge(research, check).edge(check, g.end);
 		});
 		Agent<String, String> agent = GraphAgent.builder(graph).enable(new CheckpointerFeature()).build();
@@ -854,14 +854,14 @@ class CheckpointerFeatureTests {
 			.isThrownBy(() -> agent.result("Weather in Paris?").output())
 			.withStackTraceContaining("simulated outage")
 			.actual();
-		// Re-run: the graph teleports to the nested agent, which resumes its turn
+		// Re-run: the graph teleports to the subagent, which resumes its turn
 		// after the tool round
 		assertThat(agent.result("Weather in Paris?", e.getRunId()).output()).isEqualTo("Sunny in Paris");
 		assertThat(weatherTools.invocations).hasValue(1);
 		assertThat(chatModel.lastPrompt().getInstructions()).extracting(Message::getMessageType)
 			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL);
 		// The conversation of the outer agent only gets the request and final answer
-		// of the nested agent
+		// of the subagent
 		assertThat(outerMessages.get()).extracting(Message::getText)
 			.containsExactly("Weather in Paris?", "Sunny in Paris");
 	}
@@ -901,10 +901,10 @@ class CheckpointerFeatureTests {
 	 * A crash inside a model-aware graph agent nested under a custom
 	 * {@link ExecutionContextPropagation}, after its model call. The propagation
 	 * overrides the {@code label} attribute with a factory wrapping the outer value, and
-	 * gives the nested agent a conversation of its own, seeded from the outer one. On
-	 * resume, the walker teleports back in through the agent node, so the propagation
-	 * applies again, each level gets its own conversation and storage back, and the model
-	 * is not called again.
+	 * gives the subagent a conversation of its own, seeded from the outer one. On resume,
+	 * the walker teleports back in through the agent node, so the propagation applies
+	 * again, each level gets its own conversation and storage back, and the model is not
+	 * called again.
 	 */
 	@Test
 	void resumeReappliesACustomPropagationAndRestoresEachLevel() {
@@ -913,16 +913,16 @@ class CheckpointerFeatureTests {
 		List<String> entered = new CopyOnWriteArrayList<>();
 		ScriptedChatModel nestedModel = new ScriptedChatModel().reply("bonjour");
 
-		// The nested agent: note -> ask -> flaky -> report
+		// The subagent: note -> ask -> flaky -> report
 		Node<String, String> note = AgentNodes.contributeMessage("note", String.class,
-				s -> new UserMessage("nested agent working on: " + s));
+				s -> new UserMessage("subagent working on: " + s));
 		Node<String, AssistantMessage> ask = AgentNodes.callModel("ask");
 		Node<String, String> flaky = AgentNodes.builder("flaky")
 			.inputType(String.class)
 			.outputType(String.class)
 			.action(s -> {
 				if (crash.get()) {
-					throw new IllegalStateException("simulated crash inside the nested agent");
+					throw new IllegalStateException("simulated crash inside the subagent");
 				}
 				return s;
 			})
@@ -955,7 +955,7 @@ class CheckpointerFeatureTests {
 			.build();
 		Node<String, String> say = AgentNodes.contributeMessage("say", String.class,
 				s -> new UserMessage("outer agent asked: " + s));
-		Node<String, String> nested = AgentNodes.agent("nested", nestedAgent, propagation);
+		Node<String, String> nested = AgentNodes.subAgent("nested", nestedAgent, propagation);
 		Node<String, String> after = AgentNodes.builder("after")
 			.inputType(String.class)
 			.outputType(String.class)
@@ -984,9 +984,9 @@ class CheckpointerFeatureTests {
 			.build();
 
 		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("hello").output())
-			.withStackTraceContaining("simulated crash inside the nested agent")
+			.withStackTraceContaining("simulated crash inside the subagent")
 			.actual();
-		// The nodes of the nested agent see the override, the outer context is untouched
+		// The nodes of the subagent see the override, the outer context is untouched
 		assertThat(entered).containsExactly("before label=unit", "say label=unit", "nested label=unit",
 				"nested/note label=nested(unit)", "nested/ask label=nested(unit)", "nested/flaky label=nested(unit)");
 		assertThat(probes).containsExactly("before label=unit conversation=[]");
@@ -1000,14 +1000,14 @@ class CheckpointerFeatureTests {
 				"nested/report label=nested(unit)", "after label=unit");
 		// What the nested nodes appended stays in the nested conversation
 		assertThat(probes).containsExactly(
-				"report label=nested(unit) conversation=[seeded: outer agent asked: hello | nested agent working on: hello | hello | bonjour]",
+				"report label=nested(unit) conversation=[seeded: outer agent asked: hello | subagent working on: hello | hello | bonjour]",
 				"after visited=true", "after label=unit conversation=[outer agent asked: hello]");
 	}
 
 	/**
-	 * The run hooks of a nested agent are never invoked, so a {@link CheckpointerFeature}
-	 * enabled on a nested agent only neither restores nor saves checkpoints: durability
-	 * is configured on the top-level agent.
+	 * The run hooks of a subagent are never invoked, so a {@link CheckpointerFeature}
+	 * enabled on a subagent only neither restores nor saves checkpoints: durability is
+	 * configured on the top-level agent.
 	 */
 	@Test
 	void checkpointerOfANestedAgentIsIgnored() {
@@ -1019,7 +1019,7 @@ class CheckpointerFeatureTests {
 		});
 		Node<Integer, Integer> flaky = step("flaky", n -> {
 			if (crash.get()) {
-				throw new IllegalStateException("simulated crash inside the nested agent");
+				throw new IllegalStateException("simulated crash inside the subagent");
 			}
 			return n;
 		});
@@ -1031,7 +1031,7 @@ class CheckpointerFeatureTests {
 		Agent<Integer, Integer> nestedAgent = GraphAgent.builder(nestedGraph)
 			.enable(new CheckpointerFeature(checkpointer))
 			.build();
-		Node<Integer, Integer> nested = AgentNodes.agent("nested", nestedAgent);
+		Node<Integer, Integer> nested = AgentNodes.subAgent("nested", nestedAgent);
 		Agent<Integer, Integer> agent = GraphAgent
 			.builder(Graph.builder()
 				.inputType(Integer.class)
@@ -1040,7 +1040,7 @@ class CheckpointerFeatureTests {
 			.build();
 
 		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(7).output())
-			.withStackTraceContaining("simulated crash inside the nested agent")
+			.withStackTraceContaining("simulated crash inside the subagent")
 			.actual();
 		crash.set(false);
 
@@ -1050,9 +1050,9 @@ class CheckpointerFeatureTests {
 	}
 
 	/**
-	 * A crash in a nested agent at its second node: when resuming, the budget of the
-	 * nested agent is set again and its iteration count restored, without counting again
-	 * the node that crashed, so the nested agent needs 3 iterations in total.
+	 * A crash in a subagent at its second node: when resuming, the budget of the subagent
+	 * is set again and its iteration count restored, without counting again the node that
+	 * crashed, so the subagent needs 3 iterations in total.
 	 */
 	@Test
 	void resumesANestedAgentWithinItsIterationBudget() {
@@ -1060,7 +1060,7 @@ class CheckpointerFeatureTests {
 		AtomicBoolean crash = new AtomicBoolean(true);
 		Agent<Integer, Integer> exceeding = crashingNestedAgent(2, firstRuns, crash);
 		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> exceeding.result(0).output())
-			.withStackTraceContaining("simulated crash inside the nested agent")
+			.withStackTraceContaining("simulated crash inside the subagent")
 			.actual();
 		crash.set(false);
 		assertThatExceptionOfType(RunException.class).isThrownBy(() -> exceeding.result(0, e.getRunId()).output())
@@ -1071,7 +1071,7 @@ class CheckpointerFeatureTests {
 		crash.set(true);
 		Agent<Integer, Integer> fitting = crashingNestedAgent(3, firstRuns, crash);
 		RunException e2 = assertThatExceptionOfType(RunException.class).isThrownBy(() -> fitting.result(0).output())
-			.withStackTraceContaining("simulated crash inside the nested agent")
+			.withStackTraceContaining("simulated crash inside the subagent")
 			.actual();
 		crash.set(false);
 		assertThat(fitting.result(0, e2.getRunId()).output()).isEqualTo(3);
@@ -1123,7 +1123,8 @@ class CheckpointerFeatureTests {
 		Agent<String, String> weather = ChatClientAgent.builder(chatClient)
 			.interceptor(approvalAfterTheFirstCall(approvals))
 			.build();
-		Agent<String, String> agent = GraphAgent.builder(Graph.sequence(AgentNodes.agent("weather", weather)).build())
+		Agent<String, String> agent = GraphAgent
+			.builder(Graph.sequence(AgentNodes.subAgent("weather", weather)).build())
 			.enable(new CheckpointerFeature())
 			.build();
 
@@ -1212,7 +1213,7 @@ class CheckpointerFeatureTests {
 		});
 		Node<Integer, Integer> flaky = step("flaky", n -> {
 			if (crash.get()) {
-				throw new IllegalStateException("simulated crash inside the nested agent");
+				throw new IllegalStateException("simulated crash inside the subagent");
 			}
 			return n + 1;
 		});
@@ -1224,7 +1225,7 @@ class CheckpointerFeatureTests {
 				.build(g -> g.edge(g.start, first).edge(first, flaky).edge(flaky, last).edge(last, g.end)))
 			.attribute(GraphWalker.MAX_ITERATIONS, ctx -> maxIterations)
 			.build();
-		Node<Integer, Integer> nested = AgentNodes.agent("nested", nestedAgent);
+		Node<Integer, Integer> nested = AgentNodes.subAgent("nested", nestedAgent);
 		return GraphAgent
 			.builder(Graph.builder()
 				.inputType(Integer.class)

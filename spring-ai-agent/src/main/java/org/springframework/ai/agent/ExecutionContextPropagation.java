@@ -33,7 +33,7 @@ import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.util.Assert;
 
 /**
- * Immutable policy for deriving a nested agent's conversation and attribute overrides.
+ * Immutable policy for deriving a subagent's conversation and attribute overrides.
  *
  * <p>
  * Choose {@link #DELEGATED}, {@link #FORKED}, or {@link #ISOLATED}, or use
@@ -57,8 +57,8 @@ import org.springframework.util.Assert;
 public final class ExecutionContextPropagation {
 
 	/**
-	 * Default propagation: copy the parent messages and append the nested agent's request
-	 * and final answer to the parent on successful completion.
+	 * Default propagation: copy the parent messages and append the subagent's request and
+	 * final answer to the parent on successful completion.
 	 * <p>
 	 * The request comprises messages added before the first {@link AssistantMessage},
 	 * excluding system messages. The answer is the last added assistant message without
@@ -146,7 +146,7 @@ public final class ExecutionContextPropagation {
 
 	private static void appendExchange(Conversation nested, Conversation parent) {
 		List<Message> messages = nested.getMessages();
-		// The parent conversation is not updated while the nested run is in progress
+		// The parent conversation is not updated while the subagent runs
 		List<Message> added = messages.subList(Math.min(parent.getMessages().size(), messages.size()), messages.size());
 		for (int i = added.size() - 1; i >= 0; i--) {
 			if (added.get(i) instanceof AssistantMessage answer && !answer.hasToolCalls()) {
@@ -210,7 +210,7 @@ public final class ExecutionContextPropagation {
 		/**
 		 * Override an attribute with the value returned by {@code factory}, given the
 		 * parent context. It takes precedence over the same attribute configured on the
-		 * builder of the sub agent.
+		 * builder of the subagent.
 		 */
 		public <T> Builder attribute(AttributeKey<T> key, Function<ExecutionContext, T> factory) {
 			Assert.notNull(key, "key must not be null");

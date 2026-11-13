@@ -18,7 +18,7 @@
  * Graph based {@link org.springframework.ai.agent.Agent agents}.
  * <p>
  * {@link org.springframework.ai.agent.graph.GraphAgent} has no model and orchestrates
- * plain nodes, subgraphs and sub agents, on a plain
+ * plain nodes, subgraphs and subagents, on a plain
  * {@link org.springframework.ai.agent.ExecutionContext}.
  * {@link org.springframework.ai.agent.graph.ModelGraphAgent} has a model and tools, which
  * its nodes call through a {@link org.springframework.ai.agent.ModelExecutionContext}.

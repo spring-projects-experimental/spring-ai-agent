@@ -37,7 +37,7 @@ import org.springframework.util.Assert;
  * <p>
  * Node execution passes through {@link NodeInterceptor interceptors} and publishes
  * {@link NodeEvent events}. A pending {@link NodeResumeState} resumes after a completed
- * node; a parent resume state continues within a nested graph or agent.
+ * node; a parent resume state continues within a subgraph or subagent.
  *
  * <p>
  * Instances are stateless and thread-safe. Each walk requires its own context.
@@ -60,11 +60,11 @@ public class GraphWalker<I, O> {
 
 	/**
 	 * The attribute holding the iteration budget of a run: the maximum number of node
-	 * executions, nested graphs and agents included, {@value #DEFAULT_MAX_ITERATIONS}
-	 * when not set. For example, {@code attribute(GraphWalker.MAX_ITERATIONS, ctx -> 50)}
-	 * on an agent builder.
+	 * executions, subgraphs and subagents included, {@value #DEFAULT_MAX_ITERATIONS} when
+	 * not set. For example, {@code attribute(GraphWalker.MAX_ITERATIONS, ctx -> 50)} on
+	 * an agent builder.
 	 * <p>
-	 * A sub agent can set a budget for its own node executions, nested graphs and agents
+	 * A subagent can set a budget for its own node executions, subgraphs and subagents
 	 * included, with its builder or, taking precedence, with its
 	 * {@link org.springframework.ai.agent.ExecutionContextPropagation}, but cannot raise
 	 * the budgets of the agents it runs in: each node execution counts against the budget
@@ -129,9 +129,9 @@ public class GraphWalker<I, O> {
 			var nodeName = state.getName();
 			currentNode = (Node<Object, Object>) this.graph.requireNode(nodeName);
 			if (state.hasChild()) {
-				// Jump to that node, which walks a nested graph or runs a sub agent,
+				// Jump to that node, which walks a subgraph or runs a subagent,
 				// without input value (we don't need nor can provide one). As soon as
-				// the nested graph or agent starts, it picks up the child resume state,
+				// the subgraph or subagent starts, it picks up the child resume state,
 				// now pending on the context, and teleports again, one nesting level
 				// deeper, until the innermost graph or agent resumes.
 				currentValue = IRRELEVANT_VALUE;
@@ -151,9 +151,9 @@ public class GraphWalker<I, O> {
 
 		while (true) {
 			if (currentValue != IRRELEVANT_VALUE) {
-				// currentValue == IRRELEVANT_VALUE iff we restored state to a nested
-				// graph or agent node: we don't need the input of the whole nested graph
-				// or agent, since the teleport above ultimately jumps to the correct
+				// currentValue == IRRELEVANT_VALUE iff we restored state to a subgraph
+				// or subagent node: we don't need the input of the whole subgraph
+				// or subagent, since the teleport above ultimately jumps to the correct
 				// subnode (where the recorded output is used as the currentValue)
 				Edge<Object, ?> edge = currentNode.resolveOutgoingEdge(currentValue);
 
@@ -165,7 +165,7 @@ public class GraphWalker<I, O> {
 				break;
 			}
 
-			// A nested graph or agent node re-entered to resume inside it was already
+			// A subgraph or subagent node re-entered to resume inside it was already
 			// counted before the checkpoint restored with the storage of the contexts
 			boolean counted = (currentValue == IRRELEVANT_VALUE);
 			String path = context.getPath();
@@ -192,7 +192,7 @@ public class GraphWalker<I, O> {
 	/**
 	 * Count a node execution against the iteration budget of each agent it runs in,
 	 * before the node executes. The count of an agent is shared by all the graphs it
-	 * walks, sub agents included, and kept in the storage of its root or nested context,
+	 * walks, subagents included, and kept in the storage of its root or nested context,
 	 * so that it is restored when the run is resumed.
 	 * @param context the context of the node to execute
 	 * @throws IllegalStateException if an agent the node runs in already executed as many

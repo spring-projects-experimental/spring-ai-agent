@@ -48,7 +48,7 @@ import org.springframework.ai.graph.Node;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Composing agents with {@link AgentNodes#agent}: having a model is a property of an
+ * Composing agents with {@link AgentNodes#subAgent}: having a model is a property of an
  * agent, not of the graph hosting it, so a workflow without model can run agents with
  * their own model and tools as its steps.
  * <ul>
@@ -61,8 +61,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <li><b>An agent as one step of a deterministic workflow.</b> A tool call loop agent
  * runs between two plain Java nodes, with an {@link ExecutionContextPropagation#ISOLATED
  * isolated} conversation, so the workflow only sees its typed answer, while the features
- * of the workflow observe its model and tool calls. The features of the nested agent
- * apply on top of them for the span of its invocation, except their run hooks.</li>
+ * of the workflow observe its model and tool calls. The features of the subagent apply on
+ * top of them for the span of its invocation, except their run hooks.</li>
  * </ul>
  *
  * @author Sebastien Deleuze
@@ -85,13 +85,14 @@ class MultiAgentCompositionTests {
 		Agent<String, String> reviewer = ChatClientAgent.of(reviewClient);
 
 		Graph<String, String> graph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
-			var research = AgentNodes.agent("research", researcher);
-			var review = AgentNodes.agent("review", reviewer); // sees the research answer
+			var research = AgentNodes.subAgent("research", researcher);
+			var review = AgentNodes.subAgent("review", reviewer); // sees the research
+																	// answer
 			g.edge(g.start, research).edge(research, review).edge(review, g.end);
 		});
 		List<String> nodePaths = new CopyOnWriteArrayList<>();
 		List<String> modelCallPaths = new CopyOnWriteArrayList<>();
-		// The orchestrator has no model: model calls only happen inside the nested agents
+		// The orchestrator has no model: model calls only happen inside the subagents
 		Agent<String, String> agent = GraphAgent.builder(graph).listener(new NodeListener() {
 
 			@Override
@@ -142,7 +143,7 @@ class MultiAgentCompositionTests {
 			.outputType(String.class)
 			.action(city -> "Should I take an umbrella to go outside in " + city + "?")
 			.build();
-		Node<String, String> ask = AgentNodes.agent("assistant", assistant, ExecutionContextPropagation.ISOLATED);
+		Node<String, String> ask = AgentNodes.subAgent("assistant", assistant, ExecutionContextPropagation.ISOLATED);
 		List<Message> workflowConversation = new ArrayList<>();
 		Node<String, String> decorate = AgentNodes.builder("decorate")
 			.inputType(String.class)
@@ -166,20 +167,20 @@ class MultiAgentCompositionTests {
 			.isEqualTo("Assistant says: No umbrella needed, it's sunny in Paris");
 		assertThat(weatherTools.invocations).hasValue(1);
 		// The features of the workflow observe its steps, and the model and tool calls of
-		// the nested agent, by their path
+		// the subagent, by their path
 		assertThat(workflowEvents).containsExactly("node buildQuestion", "node assistant", "model assistant/",
 				"tool assistant/getWeather", "model assistant/", "node decorate");
-		// The features of the nested agent are active for the span of the nested agent
+		// The features of the subagent are active for the span of the subagent
 		// run
 		assertThat(assistantEvents).containsExactly("model assistant/", "tool assistant/getWeather",
 				"model assistant/");
-		// The exchanges of the nested agent stayed in its own conversation
+		// The exchanges of the subagent stayed in its own conversation
 		assertThat(workflowConversation).isEmpty();
 	}
 
 	/**
-	 * Record the steps of the agent, without the internal steps of the nested agents, and
-	 * all the model and tool calls.
+	 * Record the steps of the agent, without the internal steps of the subagents, and all
+	 * the model and tool calls.
 	 */
 	private record EventRecorder(List<String> events) implements Feature {
 

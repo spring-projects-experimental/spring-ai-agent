@@ -49,7 +49,7 @@ import org.springframework.core.ResolvableType;
  * @author Eric Bottard
  * @author Sebastien Deleuze
  * @author Christian Tzolov
- * @see #agent(String, Agent, ExecutionContextPropagation)
+ * @see #subAgent(String, Agent, ExecutionContextPropagation)
  * @see #subgraph(String, Graph)
  * @see AgentGraphs
  */
@@ -128,23 +128,24 @@ public final class AgentNodes {
 	}
 
 	/**
-	 * Variant of {@link #agent(String, Agent, ExecutionContextPropagation)} with the
+	 * Variant of {@link #subAgent(String, Agent, ExecutionContextPropagation)} with the
 	 * default {@link ExecutionContextPropagation#DELEGATED} propagation.
 	 */
-	public static <I, O> Node<I, O> agent(String name, Agent<I, O> agent) {
-		return agent(name, agent, ExecutionContextPropagation.DELEGATED);
+	public static <I, O> Node<I, O> subAgent(String name, Agent<I, O> agent) {
+		return subAgent(name, agent, ExecutionContextPropagation.DELEGATED);
 	}
 
 	/**
-	 * Create a node that invokes the given agent with the specified propagation.
+	 * Create a node that runs the given agent as a subagent, on a context nested in the
+	 * one of the node and derived from it with the specified propagation.
 	 * <p>
-	 * The agent supplies its own model and tools. The node uses the agent's input and
-	 * output types and requires only an {@link ExecutionContext}.
+	 * The subagent supplies its own model, tools and instructions. The node uses the
+	 * agent's input and output types and requires only an {@link ExecutionContext}.
 	 * @see Agent#nestedResult(Object, ExecutionContext, String,
 	 * ExecutionContextPropagation)
 	 * @see #subgraph(String, Graph)
 	 */
-	public static <I, O> Node<I, O> agent(String name, Agent<I, O> agent, ExecutionContextPropagation propagation) {
+	public static <I, O> Node<I, O> subAgent(String name, Agent<I, O> agent, ExecutionContextPropagation propagation) {
 		return builder(name).inputType(agent.getInputType())
 			.outputType(agent.getOutputType())
 			.action((input, ctx) -> agent.nestedResult(input, ctx, name, propagation).output())
@@ -152,22 +153,22 @@ public final class AgentNodes {
 	}
 
 	/**
-	 * Create a node that executes a subgraph on a {@link ExecutionContext#child(String)
-	 * child context}.
+	 * Create a node that walks a subgraph, a fragment of the same agent, on a
+	 * {@link ExecutionContext#nested(String) nested context}.
 	 * <p>
 	 * The subgraph shares the agent's model, tools, instructions, conversation, and
 	 * features. Its nodes determine the required {@link Graph#getContextType() context
 	 * type}.
-	 * @param name the name of the node, also appended to the path of the child context
+	 * @param name the name of the node, also appended to the path of the nested context
 	 * @param graph the graph to walk
-	 * @see #agent(String, Agent, ExecutionContextPropagation)
+	 * @see #subAgent(String, Agent, ExecutionContextPropagation)
 	 * @see AgentGraphs#toolCallLoop()
 	 */
 	public static <I, O> Node<I, O> subgraph(String name, Graph<I, O> graph) {
 		GraphWalker<I, O> walker = new GraphWalker<>(graph);
 		return builder(name).inputType(graph.getInputType())
 			.outputType(graph.getOutputType())
-			.action((input, ctx) -> walker.walk(input, ctx.child(name)))
+			.action((input, ctx) -> walker.walk(input, ctx.nested(name)))
 			.requireContext(graph.getContextType())
 			.build();
 	}

@@ -104,7 +104,7 @@ class ExecutionContextPropagationTests {
 			.action((s, ctx) -> String.join("|", texts(ctx.getConversation().getMessages())))
 			.build();
 		Graph<String, String> outerGraph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
-			Node<String, String> inner = AgentNodes.agent("inner", innerAgent, propagation);
+			Node<String, String> inner = AgentNodes.subAgent("inner", innerAgent, propagation);
 			g.edge(g.start, first).edge(first, inner).edge(inner, last).edge(last, g.end);
 		});
 
@@ -125,7 +125,7 @@ class ExecutionContextPropagationTests {
 		List<String> observed = new ArrayList<>();
 		Agent<String, String> inner = GraphAgent.builder(boundaryGraph(observed)).build();
 
-		runAcrossTheBoundary(AgentNodes.agent("inner", inner, propagation));
+		runAcrossTheBoundary(AgentNodes.subAgent("inner", inner, propagation));
 
 		assertThat(observed).containsExactly("path=inner/ runId=r-1 tenant=acme greeting=null");
 	}
@@ -190,7 +190,7 @@ class ExecutionContextPropagationTests {
 
 		Graph<String, String> graph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
 			var first = AgentNodes.callModel("first");
-			var innerNode = AgentNodes.agent("inner", inner);
+			var innerNode = AgentNodes.subAgent("inner", inner);
 			g.transformingEdge(g.start, first, s -> s)
 				.transformingEdge(first, innerNode, am -> "review: " + am.getText())
 				.edge(innerNode, g.end);
@@ -229,7 +229,7 @@ class ExecutionContextPropagationTests {
 			.build();
 		Graph<String, String> graph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
 			var first = AgentNodes.callModel("first");
-			var innerNode = AgentNodes.agent("inner", inner, propagation);
+			var innerNode = AgentNodes.subAgent("inner", inner, propagation);
 			g.edge(g.start, first)
 				.transformingEdge(first, innerNode, am -> am.getText())
 				.edge(innerNode, check)
@@ -278,7 +278,7 @@ class ExecutionContextPropagationTests {
 				ExecutionContextPropagation.ISOLATED);
 
 		assertThat(nested.isStreaming()).isTrue();
-		assertThat(nested.child("child").isStreaming()).isTrue();
+		assertThat(nested.nested("part").isStreaming()).isTrue();
 		assertThat(ExecutionContext.root(RunIdentification.random(), ExecutionPipeline.NONE).isStreaming()).isFalse();
 	}
 
@@ -287,18 +287,18 @@ class ExecutionContextPropagationTests {
 		ExecutionContext root = ExecutionContext.root(RunIdentification.random(), ExecutionPipeline.NONE);
 		ExecutionContext nested = ExecutionContext.nested(root, ExecutionPipeline.NONE, "nested",
 				ExecutionContextPropagation.ISOLATED);
-		ExecutionContext child = nested.child("child");
+		ExecutionContext subgraph = nested.nested("part");
 		ExecutionContext sibling = ExecutionContext.nested(root, ExecutionPipeline.NONE, "sibling",
 				ExecutionContextPropagation.ISOLATED);
 
 		root.addToUsage(new DefaultUsage(1, 1));
 		nested.addToUsage(new DefaultUsage(10, 10));
-		child.addToUsage(new DefaultUsage(100, 100));
+		subgraph.addToUsage(new DefaultUsage(100, 100));
 		sibling.addToUsage(new DefaultUsage(1000, 1000));
 
 		assertThat(root.getUsage()).isEqualTo(new DefaultUsage(1111, 1111));
 		assertThat(nested.getUsage()).isEqualTo(new DefaultUsage(110, 110));
-		assertThat(child.getUsage()).isEqualTo(new DefaultUsage(100, 100));
+		assertThat(subgraph.getUsage()).isEqualTo(new DefaultUsage(100, 100));
 		assertThat(sibling.getUsage()).isEqualTo(new DefaultUsage(1000, 1000));
 	}
 

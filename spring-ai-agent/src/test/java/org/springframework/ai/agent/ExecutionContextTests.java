@@ -117,8 +117,8 @@ class ExecutionContextTests {
 			.action((text, ctx) -> text + " for " + ctx.requireAttribute(ACTOR).name())
 			.build();
 		Graph<String, String> graph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
-			var research = AgentNodes.agent("research", researcher);
-			var review = AgentNodes.agent("review", reviewer);
+			var research = AgentNodes.subAgent("research", researcher);
+			var review = AgentNodes.subAgent("review", reviewer);
 			g.edge(g.start, research).edge(research, review).edge(review, report).edge(report, g.end);
 		});
 		List<String> audit = new ArrayList<>();
@@ -155,9 +155,9 @@ class ExecutionContextTests {
 			.build();
 		Graph<String, String> graph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
 			// Spends within the limit of the run, which it inherits
-			var shared = AgentNodes.agent("shared", helper);
+			var shared = AgentNodes.subAgent("shared", helper);
 			// Spends within a lower limit, given where it is nested
-			var capped = AgentNodes.agent("capped", helper,
+			var capped = AgentNodes.subAgent("capped", helper,
 					ExecutionContextPropagation.DELEGATED.mutate().attributeValue(LIMIT, 3).build());
 			g.edge(g.start, shared).edge(shared, capped).edge(capped, report).edge(report, g.end);
 		});
@@ -210,11 +210,11 @@ class ExecutionContextTests {
 		ExecutionContext root = ExecutionContext.root(new RunIdentification("s-1", "r-1"), ExecutionPipeline.NONE);
 		ExecutionContext nested = ExecutionContext.nested(root, ExecutionPipeline.NONE, "nested",
 				ExecutionContextPropagation.ISOLATED);
-		ExecutionContext child = nested.child("child");
+		ExecutionContext subgraph = nested.nested("part");
 
 		assertThat(root.getRoot()).isSameAs(root);
 		assertThat(nested.getRoot()).isSameAs(root);
-		assertThat(child.getRoot()).isSameAs(root);
+		assertThat(subgraph.getRoot()).isSameAs(root);
 	}
 
 	@Test
@@ -257,9 +257,10 @@ class ExecutionContextTests {
 		assertThatIllegalStateException()
 			.isThrownBy(() -> nested.setAttributes(Map.of(CLOCK, ctx -> Clock.systemUTC())))
 			.withMessageStartingWith("Attribute 'clock' is already set on the context at path 'nested/'");
-		ExecutionContext child = nested.child("child");
-		child.setAttribute(CLOCK, FIXED);
-		assertThatIllegalStateException().isThrownBy(() -> child.setAttributes(Map.of(CLOCK, ctx -> Clock.systemUTC())))
+		ExecutionContext subgraph = nested.nested("part");
+		subgraph.setAttribute(CLOCK, FIXED);
+		assertThatIllegalStateException()
+			.isThrownBy(() -> subgraph.setAttributes(Map.of(CLOCK, ctx -> Clock.systemUTC())))
 			.withMessageStartingWith("Attribute 'clock' is already set");
 	}
 
@@ -278,16 +279,16 @@ class ExecutionContextTests {
 
 	@Test
 	void builderAttributeOverriddenByThePropagationOfANestedAgent() {
-		// The clock of the nested agent is a default, the outer agent decides where it
+		// The clock of the subagent is a default, the outer agent decides where it
 		// nests it
 		Agent<String, String> nested = GraphAgent.builder(stampAndGreet()).attribute(CLOCK, ctx -> FIXED).build();
 		Clock other = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
 		ExecutionContextPropagation propagation = ExecutionContextPropagation.DELEGATED.mutate()
 			.attributeValue(CLOCK, other)
 			.build();
-		Agent<String, String> overriding = GraphAgent.builder(graph(AgentNodes.agent("nested", nested, propagation)))
+		Agent<String, String> overriding = GraphAgent.builder(graph(AgentNodes.subAgent("nested", nested, propagation)))
 			.build();
-		Agent<String, String> defaulting = GraphAgent.builder(graph(AgentNodes.agent("nested", nested))).build();
+		Agent<String, String> defaulting = GraphAgent.builder(graph(AgentNodes.subAgent("nested", nested))).build();
 
 		assertThat(overriding.result("invoice").output())
 			.isEqualTo("hello, invoice processed at 2026-01-01T00:00:00Z (no locale)");

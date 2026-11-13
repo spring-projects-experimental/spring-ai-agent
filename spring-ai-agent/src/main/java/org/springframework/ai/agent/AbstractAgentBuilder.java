@@ -77,9 +77,10 @@ public abstract class AbstractAgentBuilder<B extends AbstractAgentBuilder<B>> {
 
 	/**
 	 * Set an {@link ExecutionContext#getAttribute(AttributeKey) attribute} computed by
-	 * {@code factory} on each context this agent creates, top-level or nested. The run
-	 * fails if a feature of this agent sets the same attribute, and the factory is
-	 * skipped when the nesting {@link ExecutionContextPropagation} overrides it.
+	 * {@code factory} on each context this agent creates, as the top-level agent or as a
+	 * subagent. The run fails if a feature of this agent sets the same attribute, and the
+	 * factory is skipped when the nesting {@link ExecutionContextPropagation} overrides
+	 * it.
 	 */
 	public <T> B attribute(AttributeKey<T> key, Function<ExecutionContext, T> factory) {
 		Assert.notNull(key, "key must not be null");
@@ -90,7 +91,7 @@ public abstract class AbstractAgentBuilder<B extends AbstractAgentBuilder<B>> {
 
 	/**
 	 * Enable a feature, applied on top of the features of the outer agent, except its run
-	 * hooks, when nested.
+	 * hooks, when running as a subagent.
 	 */
 	public B enable(Feature feature) {
 		feature.install(this.pipelineBuilder);

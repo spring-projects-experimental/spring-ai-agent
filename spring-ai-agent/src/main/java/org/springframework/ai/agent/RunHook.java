@@ -20,7 +20,7 @@ package org.springframework.ai.agent;
  * Hook for the lifecycle of a top-level run, with access to its root context.
  *
  * <p>
- * Nested agents do not invoke run hooks. Use {@link AgentLifecycleHook} for callbacks on
+ * Subagents do not invoke run hooks. Use {@link AgentLifecycleHook} for callbacks on
  * every agent invocation.
  *
  * <p>

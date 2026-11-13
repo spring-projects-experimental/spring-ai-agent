@@ -37,7 +37,10 @@ import org.springframework.ai.agent.conversation.ConversationEvent;
 public interface AgentEvent {
 
 	/**
-	 * Return the source context path.
+	 * Return the {@link ExecutionContext#getPath() path} of the context the event is
+	 * published on: empty for the root context of the top-level agent, and made of the
+	 * names of the nested contexts for its subgraphs and subagents, e.g.
+	 * {@code research/}.
 	 * @see ExecutionContext#getPath()
 	 */
 	String path();

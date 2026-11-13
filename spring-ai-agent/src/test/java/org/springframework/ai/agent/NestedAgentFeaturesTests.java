@@ -62,7 +62,7 @@ class NestedAgentFeaturesTests {
 		else {
 			Agent<String, String> inner = kind.equals("chat") ? ChatClientAgent.of(ChatClient.create(model))
 					: ModelGraphAgent.builder(AgentGraphs.toolCallLoop(), model).build();
-			outer = GraphAgent.builder(graph(AgentNodes.agent("inner", inner))).build();
+			outer = GraphAgent.builder(graph(AgentNodes.subAgent("inner", inner))).build();
 		}
 		List<String> deltas = new ArrayList<>();
 		try (AgentRun<String, String> run = outer.run("Hi", RunIdentification.random(), streaming)) {
@@ -91,19 +91,19 @@ class NestedAgentFeaturesTests {
 			listenerThreads.add(Thread.currentThread());
 		}));
 		Agent<String, String> inner = nestedAgent(kind, failure, recording);
-		Agent<String, String> outer = GraphAgent.builder(graph(AgentNodes.agent("inner", inner)))
+		Agent<String, String> outer = GraphAgent.builder(graph(AgentNodes.subAgent("inner", inner)))
 			.listener(AgentListener.of(AgentEvent.class, parentObserved::add))
 			.interceptor((NodeInterceptor) (jp, node, input, context) -> {
 				agentThreads.add(Thread.currentThread());
 				if (!node.getName().equals("inner")) {
-					// A node of the nested agent
+					// A node of the subagent
 					return jp.proceed(node, input, context);
 				}
 				try {
 					return jp.proceed(node, input, context);
 				}
 				finally {
-					// The nested agent returned or threw
+					// The subagent returned or threw
 					observedOnReturn.addAll(observed);
 				}
 			})

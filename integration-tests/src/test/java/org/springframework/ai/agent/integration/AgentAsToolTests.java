@@ -46,8 +46,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Agent-as-tool composition: a translator agent is exposed as a {@link ToolCallback} with
  * {@link AgentTools#asToolCallback}, and the <em>model</em> of the parent agent decides
  * when to delegate to it, unlike
- * {@link org.springframework.ai.agent.graph.builtins.AgentNodes#agent
- * AgentNodes.agent(..)}, where the graph decides.
+ * {@link org.springframework.ai.agent.graph.builtins.AgentNodes#subAgent
+ * AgentNodes.subAgent(..)}, where the graph decides.
  * <p>
  * The translator runs nested in the context of the parent, with an isolated conversation:
  * it only knows what the model passed as arguments, while it inherits the attributes of
@@ -70,7 +70,7 @@ class AgentAsToolTests {
 
 	@Test
 	void agentAsTool() {
-		// The child agent: a self-contained unit, here without model
+		// The subagent: a self-contained unit, here without model
 		Node<TranslationRequest, String> translate = AgentNodes.builder("translate")
 			.inputType(TranslationRequest.class)
 			.outputType(String.class)

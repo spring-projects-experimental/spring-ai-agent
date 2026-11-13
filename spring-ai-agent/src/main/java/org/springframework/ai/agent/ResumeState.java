@@ -42,11 +42,11 @@ import org.springframework.util.Assert;
  * <p>
  * A resume state describes one level of nesting: the {@link #getName() name} of the step
  * to resume from, and the conversation, storage and {@link #getUsage() usage} of the
- * context at that level. When that step runs a sub agent or nested graph, the state of
- * the nested level is the {@link #getChild() child}, so the chain of names plays the role
- * of the {@link ExecutionContext#getPath() path} of the point to resume from. Specific
- * agent implementations can extend it to capture more state, like the output of a graph
- * node.
+ * context at that level. When that step runs a subagent or a subgraph, the state of the
+ * next nesting level is the {@link #getChild() child}, so the chain of names plays the
+ * role of the {@link ExecutionContext#getPath() path} of the point to resume from.
+ * Specific agent implementations can extend it to capture more state, like the output of
+ * a graph node.
  *
  * @author Eric Bottard
  * @author Sebastien Deleuze
@@ -58,7 +58,7 @@ import org.springframework.util.Assert;
 public class ResumeState {
 
 	/**
-	 * The resume state of the sub agent or nested graph run by the step, if any.
+	 * The resume state of the subagent or subgraph run by the step, if any.
 	 */
 	@JsonProperty("child")
 	protected final @Nullable ResumeState child;
@@ -104,7 +104,7 @@ public class ResumeState {
 	}
 
 	/**
-	 * Create the resume state of a level whose step runs a sub agent or nested graph.
+	 * Create the resume state of a level whose step runs a subagent or a subgraph.
 	 * @param usage the {@link ExecutionContext#getUsage() usage} of the context of this
 	 * level
 	 */
@@ -122,7 +122,7 @@ public class ResumeState {
 	}
 
 	/**
-	 * Get the resume state of the nested level.
+	 * Get the resume state of the next nesting level.
 	 * @throws IllegalStateException if there is none, see {@link #hasChild()}
 	 */
 	@JsonIgnore

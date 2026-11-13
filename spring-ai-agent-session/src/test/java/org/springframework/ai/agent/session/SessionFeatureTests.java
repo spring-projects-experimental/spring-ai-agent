@@ -40,7 +40,7 @@ import org.springframework.ai.session.SessionService;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Only the main conversation of a run is kept in the session: a nested agent with a
+ * Only the main conversation of a run is kept in the session: a subagent with a
  * {@link ExecutionContextPropagation#FORKED forked} conversation sees what the parent
  * said, one with an {@link ExecutionContextPropagation#ISOLATED isolated} conversation
  * starts fresh, and neither the parent nor the session see their messages.
@@ -64,8 +64,8 @@ class SessionFeatureTests {
 
 		Node<String, String> brief = AgentNodes.contributeMessage("brief", String.class,
 				text -> new UserMessage("Trip brief: " + text));
-		Node<String, String> pack = AgentNodes.agent("packer", packer, ExecutionContextPropagation.FORKED);
-		Node<String, String> ask = AgentNodes.agent("stranger", stranger, ExecutionContextPropagation.ISOLATED);
+		Node<String, String> pack = AgentNodes.subAgent("packer", packer, ExecutionContextPropagation.FORKED);
+		Node<String, String> ask = AgentNodes.subAgent("stranger", stranger, ExecutionContextPropagation.ISOLATED);
 		Node<String, String> conversation = AgentNodes.builder("conversation")
 			.inputType(String.class)
 			.outputType(String.class)

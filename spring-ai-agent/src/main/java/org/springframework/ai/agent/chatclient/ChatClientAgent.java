@@ -80,7 +80,7 @@ import org.springframework.util.Assert;
  * @param <I> the agent input type
  * @param <O> the agent output type
  * @see org.springframework.ai.agent.graph.ModelGraphAgent
- * @see org.springframework.ai.agent.graph.builtins.AgentNodes#agent(String, Agent)
+ * @see org.springframework.ai.agent.graph.builtins.AgentNodes#subAgent(String, Agent)
  */
 public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 

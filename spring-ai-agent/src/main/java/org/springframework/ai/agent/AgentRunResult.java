@@ -31,7 +31,7 @@ import org.springframework.ai.chat.metadata.Usage;
  * {@link ExecutionContextPropagation}.
  *
  * <p>
- * Usage covers this invocation and its descendants, including work restored from
+ * Usage covers this invocation and its subagents, including work restored from
  * checkpoints. Work lost after the last checkpoint is not counted when the run resumes.
  *
  * @author Sebastien Deleuze
@@ -39,7 +39,7 @@ import org.springframework.ai.chat.metadata.Usage;
  * @param runId the identification of the run
  * @param output the output of the agent
  * @param messages the final conversation of this invocation
- * @param usage the cumulative model usage of this invocation and its descendants
+ * @param usage the cumulative model usage of this invocation and its subagents
  * @see Agent#result(Object)
  * @see AgentRun#result()
  */

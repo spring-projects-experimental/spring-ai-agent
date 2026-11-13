@@ -176,7 +176,7 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 	}
 
 	/**
-	 * Create the context of a nested run, a plain
+	 * Create the nested context of this agent running as a subagent, a plain
 	 * {@link ExecutionContext#nested(ExecutionContext, ExecutionPipeline, String, ExecutionContextPropagation)
 	 * nested} one by default.
 	 */

@@ -235,7 +235,7 @@ class ChatClientAgentTests {
 			})
 			.build();
 		Graph<String, String> graph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
-			Node<String, String> advise = AgentNodes.agent("advise", advisor);
+			Node<String, String> advise = AgentNodes.subAgent("advise", advisor);
 			g.edge(g.start, context).edge(context, advise).edge(advise, g.end);
 		});
 		List<String> events = new CopyOnWriteArrayList<>();
@@ -256,7 +256,7 @@ class ChatClientAgentTests {
 			.enable(recorder(nestedEvents))
 			.build();
 		Graph<String, String> graph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
-			Node<String, String> advise = AgentNodes.agent("advise", advisor);
+			Node<String, String> advise = AgentNodes.subAgent("advise", advisor);
 			g.edge(g.start, advise).edge(advise, g.end);
 		});
 		List<String> events = new CopyOnWriteArrayList<>();
@@ -265,7 +265,7 @@ class ChatClientAgentTests {
 		assertThat(agent.result("What should I take?").output()).isEqualTo("Take sunglasses");
 		assertThat(events).containsExactly("run-started", "agent-started", "agent-started@advise/", "llm",
 				"agent-completed@advise/", "agent-completed", "run-completed");
-		// A nested agent has no run of its own, but an agent lifecycle
+		// A subagent has no run of its own, but an agent lifecycle
 		assertThat(nestedEvents).containsExactly("agent-started@advise/", "llm", "agent-completed@advise/");
 	}
 
@@ -311,7 +311,7 @@ class ChatClientAgentTests {
 			})
 			.build();
 		Graph<String, String> graph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
-			Node<String, String> advise = AgentNodes.agent("advise", advisor);
+			Node<String, String> advise = AgentNodes.subAgent("advise", advisor);
 			g.edge(g.start, advise).edge(advise, check).edge(check, g.end);
 		});
 
@@ -423,12 +423,12 @@ class ChatClientAgentTests {
 
 				@Override
 				public void onAgentStarted(AgentStartedEvent event) {
-					Recorder.this.events.add("agent-started" + (event.isNested() ? "@" + event.path() : ""));
+					Recorder.this.events.add("agent-started" + (event.path().isEmpty() ? "" : "@" + event.path()));
 				}
 
 				@Override
 				public void onAgentCompleted(AgentCompletedEvent event) {
-					Recorder.this.events.add("agent-completed" + (event.isNested() ? "@" + event.path() : ""));
+					Recorder.this.events.add("agent-completed" + (event.path().isEmpty() ? "" : "@" + event.path()));
 				}
 
 			});

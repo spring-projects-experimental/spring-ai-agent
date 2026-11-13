@@ -38,9 +38,9 @@ import org.springframework.util.Assert;
  *
  * <p>
  * Saves a {@link ResumeState} after each successful graph node or completed chat client
- * tool round, including nested execution. Restores the latest snapshot when a run starts
- * and deletes it on successful completion. Failed and interrupted runs retain their
- * latest snapshot for resumption.
+ * tool round, subgraphs and subagents included. Restores the latest snapshot when a run
+ * starts and deletes it on successful completion. Failed and interrupted runs retain
+ * their latest snapshot for resumption.
  *
  * <p>
  * An interrupted run resumes from its latest snapshot, executing again the step that
@@ -49,7 +49,7 @@ import org.springframework.util.Assert;
  *
  * <p>
  * Enable exactly one instance on the top-level agent. Enabling this feature only on a
- * nested agent has no effect.
+ * subagent has no effect.
  *
  * @author Eric Bottard
  * @author Sebastien Deleuze
@@ -146,9 +146,9 @@ public class CheckpointerFeature implements Feature, RunHook, TurnHook, NodeInte
 
 	/**
 	 * Whether this feature started the run of the given context, and so snapshots it,
-	 * which is the case if it is enabled on the top-level agent of the run. A nested
-	 * agent with a feature of its own, whose run hooks are never invoked, leaves
-	 * snapshotting to the one of the top-level agent, if any.
+	 * which is the case if it is enabled on the top-level agent of the run. A subagent
+	 * with a feature of its own, whose run hooks are never invoked, leaves snapshotting
+	 * to the one of the top-level agent, if any.
 	 */
 	private boolean startedRun(ExecutionContext context) {
 		return context.getRoot().getAttribute(ACTIVE) == this;

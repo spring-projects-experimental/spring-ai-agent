@@ -109,7 +109,7 @@ class AgentRunResultTests {
 	void usageIncludesNestedAgents() {
 		ScriptedChatModel chatModel = new ScriptedChatModel().usage(7, 3).reply("Sunny in Paris");
 		Agent<String, String> researcher = ModelGraphAgent.builder(AgentGraphs.toolCallLoop(), chatModel).build();
-		Node<String, String> research = AgentNodes.agent("research", researcher);
+		Node<String, String> research = AgentNodes.subAgent("research", researcher);
 		Agent<String, String> agent = GraphAgent.builder(graph(research)).build();
 
 		AgentRunResult<String> result = agent.result("Weather in Paris?");

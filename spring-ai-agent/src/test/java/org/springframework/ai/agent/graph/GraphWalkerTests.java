@@ -136,8 +136,8 @@ class GraphWalkerTests {
 	}
 
 	/**
-	 * The budget of the nested agent only counts its own node executions, so it fails at
-	 * its fourth node.
+	 * The budget of the subagent only counts its own node executions, so it fails at its
+	 * fourth node.
 	 */
 	@Test
 	void nestedAgentLowersTheIterationBudget() {
@@ -145,7 +145,7 @@ class GraphWalkerTests {
 		Agent<Integer, Integer> nestedAgent = GraphAgent.builder(chain(4))
 			.attribute(GraphWalker.MAX_ITERATIONS, ctx -> 3)
 			.build();
-		Agent<Integer, Integer> agent = GraphAgent.builder(singleNode(AgentNodes.agent("nested", nestedAgent)))
+		Agent<Integer, Integer> agent = GraphAgent.builder(singleNode(AgentNodes.subAgent("nested", nestedAgent)))
 			.listener(recordEnteredNodes(entered))
 			.build();
 
@@ -161,7 +161,7 @@ class GraphWalkerTests {
 			.attributeValue(GraphWalker.MAX_ITERATIONS, 3)
 			.build();
 		Agent<Integer, Integer> agent = GraphAgent
-			.builder(singleNode(AgentNodes.agent("nested", GraphAgent.builder(chain(4)).build(), propagation)))
+			.builder(singleNode(AgentNodes.subAgent("nested", GraphAgent.builder(chain(4)).build(), propagation)))
 			.attribute(GraphWalker.MAX_ITERATIONS, ctx -> 50)
 			.build();
 
@@ -171,8 +171,8 @@ class GraphWalkerTests {
 	}
 
 	/**
-	 * Five node executions of the run before the nested agent, which executes its own
-	 * three nodes within its lower budget.
+	 * Five node executions of the run before the subagent, which executes its own three
+	 * nodes within its lower budget.
 	 */
 	@Test
 	void lowerBudgetOfANestedAgentIgnoresThePreviousNodesOfTheRun() {
@@ -180,7 +180,7 @@ class GraphWalkerTests {
 			.attribute(GraphWalker.MAX_ITERATIONS, ctx -> 3)
 			.build();
 		Node<Integer, Integer> chain = AgentNodes.subgraph("chain", chain(4));
-		Node<Integer, Integer> nested = AgentNodes.agent("nested", nestedAgent);
+		Node<Integer, Integer> nested = AgentNodes.subAgent("nested", nestedAgent);
 		Agent<Integer, Integer> agent = GraphAgent
 			.builder(Graph.builder()
 				.inputType(Integer.class)
@@ -201,10 +201,10 @@ class GraphWalkerTests {
 		Agent<Integer, Integer> innerAgent = GraphAgent.builder(chain(4))
 			.attribute(GraphWalker.MAX_ITERATIONS, ctx -> 50)
 			.build();
-		Agent<Integer, Integer> middleAgent = GraphAgent.builder(singleNode(AgentNodes.agent("inner", innerAgent)))
+		Agent<Integer, Integer> middleAgent = GraphAgent.builder(singleNode(AgentNodes.subAgent("inner", innerAgent)))
 			.attribute(GraphWalker.MAX_ITERATIONS, ctx -> 3)
 			.build();
-		Agent<Integer, Integer> agent = GraphAgent.builder(singleNode(AgentNodes.agent("middle", middleAgent)))
+		Agent<Integer, Integer> agent = GraphAgent.builder(singleNode(AgentNodes.subAgent("middle", middleAgent)))
 			.listener(recordEnteredNodes(entered))
 			.build();
 
@@ -220,12 +220,13 @@ class GraphWalkerTests {
 		Agent<Integer, Integer> nestedAgent = GraphAgent.builder(chain(12))
 			.attribute(GraphWalker.MAX_ITERATIONS, ctx -> 50)
 			.build();
-		Agent<Integer, Integer> agent = GraphAgent.builder(singleNode(AgentNodes.agent("nested", nestedAgent))).build();
+		Agent<Integer, Integer> agent = GraphAgent.builder(singleNode(AgentNodes.subAgent("nested", nestedAgent)))
+			.build();
 
 		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(0).output())
 			.havingRootCause()
 			.withMessage("Graph exceeded max iteration: 10");
-		assertThat(GraphAgent.builder(singleNode(AgentNodes.agent("nested", nestedAgent)))
+		assertThat(GraphAgent.builder(singleNode(AgentNodes.subAgent("nested", nestedAgent)))
 			.attribute(GraphWalker.MAX_ITERATIONS, ctx -> 13)
 			.build()
 			.result(0)

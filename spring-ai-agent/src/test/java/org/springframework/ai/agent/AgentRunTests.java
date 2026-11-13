@@ -845,16 +845,16 @@ class AgentRunTests {
 			return "RunInterrupted " + e.path();
 		}
 		if (event instanceof AgentStartedEvent e) {
-			return "AgentStarted" + (e.isNested() ? " " + e.path() : "");
+			return "AgentStarted" + (e.path().isEmpty() ? "" : " " + e.path());
 		}
 		if (event instanceof AgentCompletedEvent e) {
-			return "AgentCompleted " + (e.isNested() ? e.path() + " " : "") + e.output();
+			return "AgentCompleted " + (e.path().isEmpty() ? "" : e.path() + " ") + e.output();
 		}
 		if (event instanceof AgentFailedEvent e) {
-			return "AgentFailed" + (e.isNested() ? " " + e.path() : "");
+			return "AgentFailed" + (e.path().isEmpty() ? "" : " " + e.path());
 		}
 		if (event instanceof AgentInterruptedEvent e) {
-			return "AgentInterrupted" + (e.isNested() ? " " + e.path() : "");
+			return "AgentInterrupted" + (e.path().isEmpty() ? "" : " " + e.path());
 		}
 		if (event instanceof NodeStartedEvent e) {
 			return "NodeStarted " + e.node();

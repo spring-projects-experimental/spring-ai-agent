@@ -337,10 +337,10 @@ class AbstractAgentTests {
 			return "RunInterrupted";
 		}
 		if (event instanceof AgentStartedEvent e) {
-			return "AgentStarted" + (e.isNested() ? " " + e.path() : "");
+			return "AgentStarted" + (e.path().isEmpty() ? "" : " " + e.path());
 		}
 		if (event instanceof AgentCompletedEvent e) {
-			return "AgentCompleted " + (e.isNested() ? e.path() + " " : "") + e.output();
+			return "AgentCompleted " + (e.path().isEmpty() ? "" : e.path() + " ") + e.output();
 		}
 		if (event instanceof AgentInterruptedEvent) {
 			return "AgentInterrupted";

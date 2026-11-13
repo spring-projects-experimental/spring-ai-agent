@@ -24,8 +24,9 @@ import org.springframework.ai.agent.AgentLifecycleEvent.AgentStartedEvent;
 
 /**
  * An {@link AgentListener} notified of the {@link AgentLifecycleEvent lifecycle events}
- * of every agent invocation, top-level and nested. A listener only handling sub agents
- * checks {@link AgentLifecycleEvent#isNested()}.
+ * of every agent invocation, the top-level agent and subagents. A listener only handling
+ * subagents checks that the {@link AgentEvent#path() path} of the event is not empty, the
+ * one of the top-level agent.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard

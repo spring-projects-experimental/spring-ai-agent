@@ -65,8 +65,8 @@ class ModelAccessorTests {
 			.attributeValue(TIER, "premium")
 			.build();
 		Agent<String, String> agent = GraphAgent
-			.builder(Graph.sequence(AgentNodes.agent("draft", writer))
-				.then(AgentNodes.agent("polish", writer, premium))
+			.builder(Graph.sequence(AgentNodes.subAgent("draft", writer))
+				.then(AgentNodes.subAgent("polish", writer, premium))
 				.build())
 			.build();
 

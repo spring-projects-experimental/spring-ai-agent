@@ -35,7 +35,7 @@ import org.springframework.util.Assert;
  * @author Sebastien Deleuze
  * @author Eric Bottard
  * @author Christian Tzolov
- * @see org.springframework.ai.agent.graph.builtins.AgentNodes#agent(String, Agent,
+ * @see org.springframework.ai.agent.graph.builtins.AgentNodes#subAgent(String, Agent,
  * ExecutionContextPropagation)
  */
 public final class AgentTools {

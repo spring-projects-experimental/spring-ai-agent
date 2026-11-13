@@ -29,8 +29,8 @@ import org.springframework.util.Assert;
 /**
  * An {@link Agent} running a {@link Graph} whose nodes do not call a model, typically an
  * orchestrator of plain nodes and
- * {@link org.springframework.ai.agent.graph.builtins.AgentNodes#agent(String, Agent) sub
- * agents}, each calling its own model, if any.
+ * {@link org.springframework.ai.agent.graph.builtins.AgentNodes#subAgent(String, Agent)
+ * subagents}, each calling its own model, if any.
  * <p>
  * The graph runs on a plain {@link ExecutionContext}, so building the agent from a graph
  * with nodes that need a {@link org.springframework.ai.agent.ModelExecutionContext}

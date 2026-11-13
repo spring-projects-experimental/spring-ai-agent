@@ -71,7 +71,7 @@ import static org.assertj.core.api.Assertions.entry;
  * events.</li>
  * <li><b>Custom events</b> published by a node, like its progress, reach the listeners of
  * their type and the stream.</li>
- * <li><b>Multi-agent runs.</b> Nested agents publish their events into the stream of the
+ * <li><b>Multi-agent runs.</b> Subagents publish their events into the stream of the
  * outer agent, under their own path, which tells which agent is talking.</li>
  * </ul>
  * A streamed run requiring a human interaction ends with a {@link RunInterruptedEvent},
@@ -168,8 +168,8 @@ class StreamingTests {
 		Agent<String, String> reviewer = ChatClientAgent
 			.of(ChatClient.create(new ScriptedChatModel().reply("Approved: no umbrella needed")));
 		Graph<String, String> graph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
-			var research = AgentNodes.agent("research", researcher);
-			var review = AgentNodes.agent("review", reviewer);
+			var research = AgentNodes.subAgent("research", researcher);
+			var review = AgentNodes.subAgent("review", reviewer);
 			g.edge(g.start, research).edge(research, review).edge(review, g.end);
 		});
 		Agent<String, String> agent = GraphAgent.builder(graph).build();

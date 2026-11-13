@@ -20,7 +20,7 @@ package org.springframework.ai.agent;
  * Lifecycle event for a top-level agent run.
  *
  * <p>
- * Nested agent boundaries are reported by {@link AgentLifecycleEvent}. See
+ * Subagent boundaries are reported by {@link AgentLifecycleEvent}. See
  * {@link AgentRun#events()} for terminal event and stream completion semantics.
  *
  * @author Sebastien Deleuze

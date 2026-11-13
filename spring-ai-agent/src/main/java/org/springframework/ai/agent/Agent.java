@@ -31,8 +31,8 @@ import org.springframework.core.retry.RetryTemplate;
  * session or resuming a run.
  *
  * <p>
- * Agents compose through {@link #nestedResult(Object, ExecutionContext, String) nested
- * invocations}, either as graph nodes or as model-callable tools.
+ * Agents compose through {@link #nestedResult(Object, ExecutionContext, String)
+ * subagents}, either as graph nodes or as model-callable tools.
  *
  * <p>
  * Agent instances can be reused concurrently with distinct session identifiers.
@@ -124,22 +124,22 @@ public interface Agent<I, O> {
 	AgentRun<I, O> run(I input, RunIdentification runId, boolean streaming);
 
 	/**
-	 * Invoke the agent within the given parent context on the caller's thread.
+	 * Invoke the agent as a subagent, on a context nested in the given parent context, on
+	 * the caller's thread.
 	 * <p>
 	 * The invocation shares the parent's run identification and event stream. Parent
 	 * features and this agent's features apply, except this agent's {@link RunHook run
 	 * hooks}. Its listeners finish before this method returns.
 	 * <p>
-	 * The {@code propagation} determines the nested conversation, attribute overrides,
-	 * and messages contributed to the parent on completion.
+	 * The {@code propagation} determines the conversation of the subagent, attribute
+	 * overrides, and messages contributed to the parent on completion.
 	 * @param input the agent input
 	 * @param parentContext the context of the outer agent or graph node
-	 * @param name the name of the nested run, appended to the
+	 * @param name the name of the nested context, appended to the
 	 * {@link ExecutionContext#getPath() path} of {@code parentContext}, which must be
-	 * unique among the runs nested in it
-	 * @param propagation how the context of this run is derived from
-	 * {@code parentContext}
-	 * @return the result of the nested run
+	 * unique among the contexts nested in it
+	 * @param propagation how the nested context is derived from {@code parentContext}
+	 * @return the result of the subagent
 	 * @throws InteractionRequiredException if the agent requires a human interaction
 	 * @see ExecutionContextPropagation
 	 * @see AgentLifecycleHook

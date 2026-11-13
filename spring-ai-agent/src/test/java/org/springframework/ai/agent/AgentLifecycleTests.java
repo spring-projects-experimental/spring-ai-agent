@@ -42,7 +42,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 /**
  * Tests for {@link AgentLifecycle} and the {@link AgentLifecycleHook agent lifecycle
- * hooks} and {@link AgentLifecycleEvent events} of nested agents.
+ * hooks} and {@link AgentLifecycleEvent events} of subagents.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard
@@ -55,7 +55,7 @@ class AgentLifecycleTests {
 	@Test
 	void hooksOfTheParentAgentsAreInvokedBeforeTheOnesOfTheNestedAgent() {
 		Agent<String, String> inner = GraphAgent.builder(graph(echo("work"))).hook(new RecordingHook("inner")).build();
-		Agent<String, String> outer = GraphAgent.builder(graph(AgentNodes.agent("inner", inner)))
+		Agent<String, String> outer = GraphAgent.builder(graph(AgentNodes.subAgent("inner", inner)))
 			.hook(new RecordingHook("outer"))
 			.build();
 
@@ -72,7 +72,7 @@ class AgentLifecycleTests {
 		Agent<String, String> inner = GraphAgent.builder(graph(echo("work")))
 			.listener(AgentListener.of(AgentEvent.class, innerEvents::add))
 			.build();
-		Agent<String, String> outer = GraphAgent.builder(graph(AgentNodes.agent("inner", inner)))
+		Agent<String, String> outer = GraphAgent.builder(graph(AgentNodes.subAgent("inner", inner)))
 			.listener(AgentListener.of(AgentEvent.class, outerEvents::add))
 			.build();
 
@@ -85,11 +85,11 @@ class AgentLifecycleTests {
 			.map(AgentLifecycleTests::describe)
 			.containsExactly("AgentStartedEvent@inner/", "AgentCompletedEvent@inner/");
 		assertThat(innerEvents).filteredOn(AgentLifecycleEvent.class::isInstance)
-			.allSatisfy(event -> assertThat(((AgentLifecycleEvent) event).isNested()).isTrue())
+			.allSatisfy(event -> assertThat(((AgentLifecycleEvent) event).path()).isNotEmpty())
 			.contains(new AgentStartedEvent("inner/", "Hi"), new AgentCompletedEvent("inner/", "Hi"));
 		assertThat(outerEvents).filteredOn(AgentStartedEvent.class::isInstance)
 			.first()
-			.satisfies(event -> assertThat(((AgentStartedEvent) event).isNested()).isFalse());
+			.satisfies(event -> assertThat(((AgentStartedEvent) event).path()).isEmpty());
 		assertThat(outerEvents).first().isInstanceOf(RunStartedEvent.class);
 		assertThat(outerEvents).last().isInstanceOf(RunCompletedEvent.class);
 	}
@@ -97,13 +97,13 @@ class AgentLifecycleTests {
 	@Test
 	void hookCanOnlyHandleSubAgents() {
 		Agent<String, String> inner = GraphAgent.builder(graph(echo("work"))).build();
-		Graph<String, String> part = graph(AgentNodes.agent("inner", inner));
+		Graph<String, String> part = graph(AgentNodes.subAgent("inner", inner));
 		AgentLifecycleHook subAgentsOnly = new AgentLifecycleHook() {
 
 			@Override
 			public void onAgentStart(ExecutionContext context) {
-				if (context.isNested()) {
-					AgentLifecycleTests.this.log.add("sub-agent:" + context.getPath());
+				if (context.getParent() != null) {
+					AgentLifecycleTests.this.log.add("subagent:" + context.getPath());
 				}
 			}
 
@@ -113,23 +113,26 @@ class AgentLifecycleTests {
 			.build();
 
 		assertThat(outer.result("Hi").output()).isEqualTo("Hi");
-		// The subgraph is part of the outer agent, not a sub-agent
-		assertThat(this.log).containsExactly("sub-agent:part/inner/");
+		// The subgraph is part of the outer agent, not a subagent
+		assertThat(this.log).containsExactly("subagent:part/inner/");
 	}
 
 	@Test
-	void onlyTheContextsOfSubAgentsAreNested() {
+	void onlyTheContextsOfSubAgentsHaveTheirOwnConversation() {
 		ExecutionContext root = ExecutionContext.root(RunIdentification.random(), ExecutionPipeline.NONE);
-		ExecutionContext child = root.child("part");
-		ExecutionContext nested = ExecutionContext.nested(child, ExecutionPipeline.NONE, "inner",
+		ExecutionContext subgraph = root.nested("part");
+		ExecutionContext subAgent = ExecutionContext.nested(subgraph, ExecutionPipeline.NONE, "inner",
 				ExecutionContextPropagation.DELEGATED);
-		ExecutionContext nestedChild = nested.child("part");
+		ExecutionContext subAgentSubgraph = subAgent.nested("part");
 
-		assertThat(root.isNested()).isFalse();
-		assertThat(child.isNested()).isFalse();
-		assertThat(child.getParent()).isSameAs(root);
-		assertThat(nested.isNested()).isTrue();
-		assertThat(nestedChild.isNested()).isFalse();
+		assertThat(root.getParent()).isNull();
+		assertThat(subgraph.getParent()).isSameAs(root);
+		assertThat(subgraph.getConversation()).isSameAs(root.getConversation());
+		assertThat(subAgent.getParent()).isSameAs(subgraph);
+		assertThat(subAgent.getConversation()).isNotSameAs(subgraph.getConversation());
+		assertThat(subAgentSubgraph.getParent()).isSameAs(subAgent);
+		assertThat(subAgentSubgraph.getConversation()).isSameAs(subAgent.getConversation());
+		assertThat(subAgentSubgraph.getPath()).isEqualTo("part/inner/part/");
 	}
 
 	@Test
@@ -174,11 +177,11 @@ class AgentLifecycleTests {
 	}
 
 	@Test
-	void factoryMustCreateANestedContext() {
+	void factoryMustCreateTheContextOfASubAgent() {
 		ExecutionContext root = root();
 
 		Throwable thrown = catchThrowable(() -> AgentLifecycle.nested(ExecutionPipeline.NONE,
-				ExecutionContextPropagation.FORKED, pipeline -> root.child("part"), "Hi", context -> "done"));
+				ExecutionContextPropagation.FORKED, pipeline -> root.nested("part"), "Hi", context -> "done"));
 
 		assertThat(thrown).isInstanceOf(IllegalStateException.class);
 		assertThat(this.log).isEmpty();

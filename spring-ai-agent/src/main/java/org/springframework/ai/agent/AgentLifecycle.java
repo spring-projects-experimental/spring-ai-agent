@@ -103,7 +103,7 @@ public final class AgentLifecycle {
 	}
 
 	/**
-	 * Create a nested context, invoke the agent, and complete its propagation.
+	 * Create the nested context of a subagent, invoke it, and complete its propagation.
 	 * <p>
 	 * Bind listeners for the duration of the invocation. Context creation failures
 	 * propagate without lifecycle hooks or events.
@@ -117,15 +117,21 @@ public final class AgentLifecycle {
 	 * @return the result of the agent, made of its output and of the conversation and
 	 * usage of its nested context
 	 * @throws InteractionRequiredException if the agent requires a human interaction
-	 * @throws IllegalStateException if the factory does not create a
-	 * {@link ExecutionContext#isNested() nested} context
+	 * @throws IllegalStateException if the factory does not create the context of a
+	 * subagent, with a parent and a conversation of its own
 	 */
 	public static <O> AgentRunResult<O> nested(ExecutionPipeline pipeline, ExecutionContextPropagation propagation,
 			Function<ExecutionPipeline, ExecutionContext> contextFactory, Object input,
 			Function<ExecutionContext, O> body) {
 		return pipeline.withListeners(agentPipeline -> {
 			ExecutionContext context = contextFactory.apply(agentPipeline);
-			Assert.state(context.isNested(), () -> "The context of a nested agent must be nested: " + context);
+			ExecutionContext parent = context.getParent();
+			// Every ExecutionContextPropagation creates a conversation for the context of
+			// a
+			// subagent, while the nested context of a subgraph shares the one of its
+			// parent
+			Assert.state(parent != null && context.getConversation() != parent.getConversation(),
+					() -> "The context of a subagent must be nested with its own conversation: " + context);
 			O output = invoke(context, input, ctx -> {
 				O result = body.apply(ctx);
 				propagation.complete(ctx);

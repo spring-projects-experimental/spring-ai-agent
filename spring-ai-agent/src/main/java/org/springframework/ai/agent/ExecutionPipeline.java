@@ -36,8 +36,8 @@ import org.springframework.util.Assert;
  *
  * <p>
  * Build once per agent and bind to each invocation with {@link #withListeners(Function)}
- * or {@link AgentRun#start}. A nested agent inherits its parent's pipeline, while a
- * subgraph reuses its agent's pipeline.
+ * or {@link AgentRun#start}. A subagent inherits its parent's pipeline, while a subgraph
+ * reuses its agent's pipeline.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard

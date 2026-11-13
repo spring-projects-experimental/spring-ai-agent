@@ -131,7 +131,7 @@ public final class ModelExecutionContext extends ExecutionContext {
 
 	/**
 	 * Create a context nested in {@code parentContext}, of any kind, typically the
-	 * context of the outer agent, with the given model and tools.
+	 * context of the outer agent, for a subagent with the given model and tools.
 	 * @see ExecutionContext#nested(ExecutionContext, ExecutionPipeline, String,
 	 * ExecutionContextPropagation)
 	 */
@@ -163,11 +163,12 @@ public final class ModelExecutionContext extends ExecutionContext {
 	}
 
 	/**
-	 * Create a child context with the same model, tools and instructions as this context,
-	 * see {@link ExecutionContext#child(String)}.
+	 * Create a context nested in this one for a fragment of the same agent, like a
+	 * subgraph, with the same model, tools and instructions as this context, see
+	 * {@link ExecutionContext#nested(String)}.
 	 */
 	@Override
-	public ModelExecutionContext child(String name) {
+	public ModelExecutionContext nested(String name) {
 		return new ModelExecutionContext(this, name);
 	}
 

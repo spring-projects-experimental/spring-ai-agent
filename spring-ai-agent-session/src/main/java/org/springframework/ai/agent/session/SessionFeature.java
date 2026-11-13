@@ -44,8 +44,8 @@ import org.springframework.util.Assert;
  * messages and applies configured compaction after each update.
  *
  * <p>
- * Conversation updates must be append-only. Nested private conversations and agent system
- * instructions are not persisted.
+ * Conversation updates must be append-only. The private conversations of subagents and
+ * agent system instructions are not persisted.
  *
  * @author Eric Bottard
  * @author Sebastien Deleuze

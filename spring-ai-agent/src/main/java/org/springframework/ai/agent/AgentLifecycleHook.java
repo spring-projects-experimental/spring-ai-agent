@@ -17,13 +17,15 @@
 package org.springframework.ai.agent;
 
 /**
- * Hook for the lifecycle of every agent invocation, including nested agents.
+ * Hook for the lifecycle of every agent invocation, the top-level agent and subagents.
  *
  * <p>
- * Use {@link ExecutionContext#isNested()} to select nested invocations. For normal
- * completion, runtime failure, or interruption, each hook whose {@link #onAgentStart}
- * returned normally receives one terminal callback. Release resources in all terminal
- * callbacks and before throwing from {@code onAgentStart}.
+ * The context of the top-level agent is the {@link ExecutionContext#getRoot() root} one,
+ * without {@link ExecutionContext#getParent() parent}, so a hook only handling subagents
+ * checks {@code context.getParent() != null}. For normal completion, runtime failure, or
+ * interruption, each hook whose {@link #onAgentStart} returned normally receives one
+ * terminal callback. Release resources in all terminal callbacks and before throwing from
+ * {@code onAgentStart}.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard

@@ -397,7 +397,7 @@ class RunLifecycleTests {
 			.action(value -> value)
 			.build();
 		Agent<String, String> inner = GraphAgent.builder(graph(work)).hook(new RecordingHook("inner")).build();
-		Agent<String, String> outer = GraphAgent.builder(graph(AgentNodes.agent("inner", inner)))
+		Agent<String, String> outer = GraphAgent.builder(graph(AgentNodes.subAgent("inner", inner)))
 			.hook(new RecordingHook("outer"))
 			.build();
 
@@ -422,7 +422,7 @@ class RunLifecycleTests {
 	}
 
 	private static String nested(ExecutionContext context) {
-		return (context.isNested() ? "@" + context.getPath() : "");
+		return (context.getParent() != null ? "@" + context.getPath() : "");
 	}
 
 	private static String body() {

@@ -17,7 +17,7 @@
 /**
  * Core API of Spring AI Agent: the {@link org.springframework.ai.agent.Agent agents},
  * their {@link org.springframework.ai.agent.ExecutionContext execution contexts}, how the
- * context of a sub agent derives from its parent with an
+ * context of a subagent derives from its parent with an
  * {@link org.springframework.ai.agent.ExecutionContextPropagation}, the
  * {@link org.springframework.ai.agent.AttributeKey attributes} of a run, and the
  * {@link org.springframework.ai.agent.Feature features} installing hooks, listeners and
