@@ -5,6 +5,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for full details.
 ## Build
 
 * JDK: use the one from `.sdkmanrc` (`sdk env`); artifacts target Java 17.
+* Version: defined once by the `revision` property in the root `pom.xml`, read by the GitHub Actions release workflow.
 * Full build with tests, including the `integration-tests` module: `./mvnw clean install`
 * Build without the Maven build cache, to use when the build is broken for an unidentified reason or at the end of big changes to validate the result: `./mvnw -Dmaven.build.cache.enabled=false clean package`
 * Integration tests only: `./mvnw -am -pl integration-tests verify` (offline, `ScriptedChatModel`, no API key needed)
