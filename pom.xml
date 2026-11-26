@@ -415,13 +415,19 @@
 					</execution>
 				</executions>
 			</plugin>
-			<!-- Replaces ${revision} by its value in the published POMs -->
+			<!-- Publishes lean POMs: ${revision} is resolved, the parent is inlined and
+			profiles and repositories are removed -->
 			<plugin>
 				<groupId>org.codehaus.mojo</groupId>
 				<artifactId>flatten-maven-plugin</artifactId>
 				<configuration>
-					<flattenMode>resolveCiFriendliesOnly</flattenMode>
+					<outputDirectory>${project.build.directory}</outputDirectory>
+					<flattenMode>oss</flattenMode>
 					<updatePomFile>true</updatePomFile>
+					<pomElements>
+						<profiles>remove</profiles>
+						<repositories>remove</repositories>
+					</pomElements>
 				</configuration>
 				<executions>
 					<execution>
@@ -429,13 +435,6 @@
 						<phase>process-resources</phase>
 						<goals>
 							<goal>flatten</goal>
-						</goals>
-					</execution>
-					<execution>
-						<id>flatten-clean</id>
-						<phase>clean</phase>
-						<goals>
-							<goal>clean</goal>
 						</goals>
 					</execution>
 				</executions>
