@@ -28,6 +28,12 @@
 	<packaging>jar</packaging>
 	<name>Spring AI Stream Source Adapter</name>
 	<description>Temporary adapter from Reactor publishers to Stream Source, inspired from Flow.Publisher ones provided by stream-source, intended to be replaced by such capability supported at https://github.com/reactor/reactor-addons/ level</description>
+	<url>${git.url}</url>
+	<scm>
+		<url>${git.url}</url>
+		<connection>${git.connection}</connection>
+		<developerConnection>${git.developerConnection}</developerConnection>
+	</scm>
 
 	<dependencies>
 

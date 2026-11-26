@@ -9,7 +9,7 @@
 	<version>${revision}</version>
 
 	<packaging>pom</packaging>
-	<url>https://github.com/spring-projects-experimental/spring-ai-agent</url>
+	<url>${git.url}</url>
 
 	<name>Spring AI Agent Parent</name>
 	<description>Building AI agents with Spring AI</description>
@@ -30,9 +30,9 @@
 		<url>https://spring.io</url>
 	</organization>
 	<scm>
-		<url>https://github.com/spring-projects-experimental/spring-ai-agent</url>
-		<connection>scm:git:git://github.com/spring-projects-experimental/spring-ai-agent.git</connection>
-		<developerConnection>scm:git:ssh://git@github.com/spring-projects-experimental/spring-ai-agent.git</developerConnection>
+		<url>${git.url}</url>
+		<connection>${git.connection}</connection>
+		<developerConnection>${git.developerConnection}</developerConnection>
 	</scm>
 	<licenses>
 		<license>
@@ -43,6 +43,11 @@
 	</licenses>
 
 	<properties>
+
+		<!-- Source control, referenced by each module as the values are not inherited verbatim -->
+		<git.url>https://github.com/spring-projects-experimental/spring-ai-agent</git.url>
+		<git.connection>scm:git:https://github.com/spring-projects-experimental/spring-ai-agent.git</git.connection>
+		<git.developerConnection>scm:git:ssh://git@github.com/spring-projects-experimental/spring-ai-agent.git</git.developerConnection>
 
 		<!-- Project version, see https://maven.apache.org/guides/mini/guide-maven-ci-friendly.html -->
 		<revision>0.8.0-SNAPSHOT</revision>

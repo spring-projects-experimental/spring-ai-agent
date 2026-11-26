@@ -28,6 +28,12 @@
 	<packaging>jar</packaging>
 	<name>Spring AI Chat Model Frame</name>
 	<description>Typed frames of streamed Spring AI chat model responses</description>
+	<url>${git.url}</url>
+	<scm>
+		<url>${git.url}</url>
+		<connection>${git.connection}</connection>
+		<developerConnection>${git.developerConnection}</developerConnection>
+	</scm>
 
 	<dependencies>
 

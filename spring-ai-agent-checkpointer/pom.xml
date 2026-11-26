@@ -28,6 +28,12 @@
 	<packaging>jar</packaging>
 	<name>Spring AI Agent Checkpointer</name>
 	<description>Checkpointer support for Spring AI Agent</description>
+	<url>${git.url}</url>
+	<scm>
+		<url>${git.url}</url>
+		<connection>${git.connection}</connection>
+		<developerConnection>${git.developerConnection}</developerConnection>
+	</scm>
 
 	<dependencies>
 
