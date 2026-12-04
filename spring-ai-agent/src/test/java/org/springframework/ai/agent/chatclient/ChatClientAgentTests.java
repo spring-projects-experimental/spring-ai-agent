@@ -425,6 +425,35 @@ class ChatClientAgentTests {
 	}
 
 	@ParameterizedTest
+	@CsvSource({ "false", "true" })
+	void toolInterruptsTheRun(boolean modelStreaming) {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
+			.reply("Sunny in Paris");
+		InteractionRequiredException interruption = new InteractionRequiredException("Today or tomorrow?",
+				RunIdentification.random(), "");
+		// A function wraps what it throws in a ToolExecutionException, that the tool loop
+		// of the client sends to the model as the result of the call
+		ToolCallback weatherTool = FunctionToolCallback.<Map<String, String>, String>builder("getWeather", input -> {
+			throw interruption;
+		}).description("Get the weather of a city").inputType(new ParameterizedTypeReference<Map<String, String>>() {
+		}).build();
+		ChatClient chatClient = ChatClient.builder(chatModel).defaultToolCallbacks(weatherTool).build();
+		Agent<String, String> agent = ChatClientAgent.of(chatClient);
+
+		Throwable thrown = catchThrowable(() -> {
+			if (modelStreaming) {
+				agent.run("Weather in Paris?").output();
+			}
+			else {
+				agent.result("Weather in Paris?");
+			}
+		});
+
+		assertThat(thrown).isSameAs(interruption);
+		assertThat(chatModel.getPrompts()).hasSize(1);
+	}
+
+	@ParameterizedTest
 	@CsvSource({ "false, false", "true, false", "false, true", "true, true" })
 	void failureOfATurnHookFailsTheRun(boolean asynchronous, boolean interruption) {
 		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")

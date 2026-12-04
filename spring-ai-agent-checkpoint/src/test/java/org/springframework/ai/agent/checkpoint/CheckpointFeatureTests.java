@@ -79,9 +79,13 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.metadata.Usage;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
+import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.util.Assert;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -871,6 +875,30 @@ class CheckpointFeatureTests {
 	}
 
 	@Test
+	void toolAskingForApprovalResumesTheToolCallLoopWithoutCallingTheModelAgain() {
+		ScriptedChatModel chatModel = new ScriptedChatModel()
+			.replyWithToolCall("deleteFile", "{\"path\":\"notes.txt\"}")
+			.reply("Deleted notes.txt");
+		FileTools fileTools = new FileTools();
+		Agent<String, String> agent = ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
+			.tools(fileTools)
+			.enable(new CheckpointFeature())
+			.build();
+
+		// The tool interrupts the run itself, with a question
+		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("Delete notes.txt").output())
+			.actual();
+		assertThat(e.getPayload()).isEqualTo("Delete notes.txt?");
+		assertThat(fileTools.deleted).isEmpty();
+
+		// Resume: the tool is called again, and gets the answer
+		assertThat(agent.resumeResult(e.getRunId(), "yes").output()).isEqualTo("Deleted notes.txt");
+		assertThat(fileTools.deleted).containsExactly("notes.txt");
+		assertThat(chatModel.getPrompts()).hasSize(2);
+	}
+
+	@Test
 	void chatClientAgentNestedInAGraph() {
 		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
 			.failure("simulated outage")
@@ -1549,6 +1577,28 @@ class CheckpointFeatureTests {
 	}
 
 	record Question(String cities) {
+	}
+
+	/**
+	 * A tool asking for an approval by interrupting the run, and proceeding once the run
+	 * is resumed with an answer.
+	 */
+	static class FileTools {
+
+		final List<String> deleted = new CopyOnWriteArrayList<>();
+
+		@Tool(description = "Delete a file")
+		public String deleteFile(@ToolParam(description = "path of the file") String path, ToolContext toolContext) {
+			ExecutionContext context = ExecutionContext.from(toolContext.getContext());
+			Assert.state(context != null, "No execution context in the tool context");
+			String answer = context.consumeResumeValue(ParameterizedTypeReference.forType(String.class));
+			if (answer == null) {
+				throw new InteractionRequiredException("Delete " + path + "?", context.getRunId(), context.getPath());
+			}
+			this.deleted.add(path);
+			return "Deleted " + path;
+		}
+
 	}
 
 }

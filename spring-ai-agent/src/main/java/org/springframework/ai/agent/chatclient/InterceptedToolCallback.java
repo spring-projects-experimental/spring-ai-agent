@@ -19,6 +19,7 @@ package org.springframework.ai.agent.chatclient;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.ai.agent.ExecutionContext;
+import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.tools.ToolCallInterceptor;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallCompletedEvent;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallFailedEvent;
@@ -26,6 +27,7 @@ import org.springframework.ai.agent.tools.ToolEvent.ToolCallStartedEvent;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.tool.execution.ToolExecutionException;
 import org.springframework.ai.tool.metadata.ToolMetadata;
 
 /**
@@ -33,6 +35,11 @@ import org.springframework.ai.tool.metadata.ToolMetadata;
  * {@link ToolCallInterceptor}s of a run, and publishes its tool events. The delegate is
  * called with the arguments the interceptors proceed with, a tool name changed by an
  * interceptor being ignored.
+ * <p>
+ * An {@link InteractionRequiredException} thrown by the delegate is thrown as is,
+ * including when a {@code @Tool} method or a function wraps it in a
+ * {@link ToolExecutionException}, so that it interrupts the run instead of being sent to
+ * the model as the result of the call.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard
@@ -73,7 +80,7 @@ final class InterceptedToolCallback implements ToolCallback {
 		try {
 			result = this.context.getPipeline()
 				.intercept(ToolCallInterceptor.class,
-						(toolName, arguments, ctx) -> this.delegate.call(arguments, toolContext))
+						(toolName, arguments, ctx) -> callDelegate(arguments, toolContext))
 				.proceed(name, toolInput, this.context);
 		}
 		catch (RuntimeException ex) {
@@ -82,6 +89,20 @@ final class InterceptedToolCallback implements ToolCallback {
 		}
 		this.context.getPipeline().publish(new ToolCallCompletedEvent(path, name, toolInput, result));
 		return result;
+	}
+
+	private String callDelegate(String arguments, @Nullable ToolContext toolContext) {
+		try {
+			return this.delegate.call(arguments, toolContext);
+		}
+		catch (ToolExecutionException ex) {
+			// @Tool methods and functions wrap what they throw: the tool loop of the
+			// client would send the interruption to the model as the result of the call
+			if (ex.getCause() instanceof InteractionRequiredException interruption) {
+				throw interruption;
+			}
+			throw ex;
+		}
 	}
 
 }
