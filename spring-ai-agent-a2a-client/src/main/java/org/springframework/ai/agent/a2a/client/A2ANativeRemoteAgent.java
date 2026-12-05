@@ -29,6 +29,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import org.a2aproject.sdk.client.Client;
@@ -155,7 +156,7 @@ public class A2ANativeRemoteAgent extends AbstractAgent<List<Part<?>>, List<Arti
 		RunIdentification runId = context.getRunId();
 		try {
 			var clientToUse = context.isModelStreaming() ? this.streamingClient : this.nonStreamingClient;
-			clientToUse.sendMessage(params, List.of(consumer), null, null);
+			clientToUse.sendMessage(params, List.of(consumer), errorHandler(clientToUse, consumer), null);
 		}
 		catch (A2AClientException ex) {
 			throw new RunException(runId, ex);
@@ -181,6 +182,26 @@ public class A2ANativeRemoteAgent extends AbstractAgent<List<Part<?>>, List<Arti
 			// and the run is canceled/closed already anyway
 			throw new RunException(runId, ex);
 		}
+	}
+
+	/**
+	 * Handle the errors the A2A client reports outside of its events, on a streamed call:
+	 * an HTTP or JSON-RPC error, or a broken stream. They fail the response at once,
+	 * where the caller would otherwise wait out the timeout, and still reach a handler
+	 * set on the client with {@code configureClient(..)}.
+	 */
+	private static Consumer<Throwable> errorHandler(Client client, ResponseConsumer consumer) {
+		Consumer<Throwable> configured = client.getStreamingErrorHandler();
+		return error -> {
+			try {
+				if (configured != null) {
+					configured.accept(error);
+				}
+			}
+			finally {
+				consumer.fail(error);
+			}
+		};
 	}
 
 	static org.springframework.ai.chat.messages.Message toSpringAIMessage(Message message) {
@@ -356,6 +377,12 @@ public class A2ANativeRemoteAgent extends AbstractAgent<List<Part<?>>, List<Arti
 			String text = concatenatedTextOf(task.status().message());
 			this.response
 				.completeExceptionally(new RunException(this.context.getRunId(), new IllegalStateException(text)));
+		}
+
+		void fail(Throwable error) {
+			// No effect once the response is complete, as for an error reported after the
+			// last event of the task
+			this.response.completeExceptionally(new RunException(this.context.getRunId(), error));
 		}
 
 		public void cancelTask() {

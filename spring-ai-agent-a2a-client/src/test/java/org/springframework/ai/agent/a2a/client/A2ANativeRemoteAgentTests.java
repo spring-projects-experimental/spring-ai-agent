@@ -18,10 +18,13 @@ package org.springframework.ai.agent.a2a.client;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -42,7 +45,9 @@ import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentInterface;
 import org.a2aproject.sdk.spec.Artifact;
 import org.a2aproject.sdk.spec.GetExtendedAgentCardParams;
+import org.a2aproject.sdk.spec.InternalError;
 import org.a2aproject.sdk.spec.Part;
+import org.a2aproject.sdk.spec.StreamingEventKind;
 import org.a2aproject.sdk.spec.TaskState;
 import org.a2aproject.sdk.spec.TextPart;
 import org.a2aproject.sdk.spec.UnsupportedOperationError;
@@ -73,6 +78,7 @@ import org.springframework.util.ReflectionUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
@@ -347,6 +353,45 @@ class A2ANativeRemoteAgentTests {
 
 	private static String textOf(Artifact artifact) {
 		return artifact.parts().stream().map(part -> ((TextPart) part).text()).collect(Collectors.joining());
+	}
+
+	@Test
+	void failedStreamFailsTheRunWithoutWaitingForTheTimeout() {
+		// A server whose stream fails before any event, as with an HTTP or JSON-RPC error
+		RequestHandler failingStream = (RequestHandler) Proxy.newProxyInstance(getClass().getClassLoader(),
+				new Class<?>[] { RequestHandler.class }, (proxy, method, args) -> {
+					if (!method.getName().equals("onMessageSendStream")) {
+						throw new AssertionError("Unexpected call to " + method);
+					}
+					return (Flow.Publisher<StreamingEventKind>) subscriber -> {
+						subscriber.onSubscribe(new Flow.Subscription() {
+							@Override
+							public void request(long n) {
+							}
+
+							@Override
+							public void cancel() {
+							}
+						});
+						executor.execute(() -> subscriber.onError(new InternalError("Stream broken")));
+					};
+				});
+		List<Throwable> reportedToClientHandler = new CopyOnWriteArrayList<>();
+		A2ANativeRemoteAgent agent = A2ANativeRemoteAgent.builder(cardBuilder(true).build())
+			.configureClient(cb -> cb
+				.withTransport(InProcessClientTransport.class, new InProcessClientTransportConfig(failingStream))
+				.streamingErrorHandler(reportedToClientHandler::add))
+			.timeout(Duration.ofMinutes(5))
+			.build();
+
+		assertTimeoutPreemptively(Duration.ofSeconds(10),
+				() -> assertThatThrownBy(
+						() -> agent.run(List.of(new TextPart("hello")), RunIdentification.random(), true).result())
+					.isInstanceOf(RunException.class)
+					.hasStackTraceContaining("Stream broken"));
+		// A handler set on the client is still told
+		assertThat(reportedToClientHandler).singleElement()
+			.satisfies(error -> assertThat(error).hasStackTraceContaining("Stream broken"));
 	}
 
 	@Test
