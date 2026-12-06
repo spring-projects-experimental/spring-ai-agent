@@ -71,6 +71,7 @@ import org.springframework.ai.session.InMemorySessionRepository;
 import org.springframework.ai.session.SessionEvent;
 import org.springframework.ai.session.SessionRepository;
 import org.springframework.ai.session.SessionService;
+import org.springframework.ai.session.compaction.CompactionStrategy;
 import org.springframework.ai.session.compaction.WindowCompactionStrategy;
 import org.springframework.core.ParameterizedTypeReference;
 
@@ -112,6 +113,12 @@ class SessionCheckpointFeatureTests {
 	 * Happens once, then the switch is off again.
 	 */
 	private final AtomicBoolean creatingSessionAfterNextLookup = new AtomicBoolean();
+
+	/**
+	 * What happens on the session right after the next append that completes a run, as
+	 * when another run starts there at once. Happens once.
+	 */
+	private final AtomicReference<Runnable> afterNextCompletionAppend = new AtomicReference<>();
 
 	private final SessionService sessionService = injectFaults(
 			DefaultSessionService.builder().sessionRepository(createSessionRepository()).build());
@@ -207,6 +214,176 @@ class SessionCheckpointFeatureTests {
 		assertThat(chatModel.lastPrompt().getInstructions()).extracting(Message::getText)
 			.containsExactly("I am going to Paris", "Paris is lovely", "Weather in Paris?", "Sunny in Paris",
 					"And tomorrow?");
+	}
+
+	@Test
+	void completedRunIsFollowedByCompactionOfItsSession() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Rome is lovely")
+			.reply("Paris is lovely")
+			.reply("Sunny in Paris");
+		Agent<String, String> agent = createCompactingWeatherAgent(chatModel);
+
+		// One turn: nothing leaves the conversation
+		agent.result("I am going to Rome", new RunIdentification("trip-1", "run-0"));
+		assertThat(readSessionLog()).doesNotContain("COMPACTION");
+
+		agent.result("I am going to Paris", RUN_IDENTIFICATION);
+
+		// The compaction follows the end of the session turn, and covers the first run
+		List<String> sessionLog = readSessionLog();
+		assertThat(sessionLog.subList(sessionLog.size() - 2, sessionLog.size()))
+			.containsExactly("TURN.STATUS IDLE END_TURN", "COMPACTION");
+		assertThat(this.sessionService.getActiveMessages("trip-1")).extracting(Message::getText)
+			.containsExactly("I am going to Paris", "Paris is lovely");
+
+		// The next run starts from the compacted conversation
+		agent.result("Weather in Paris?", new RunIdentification("trip-1", "run-2"));
+		assertThat(chatModel.getPrompts().get(2).getInstructions()).extracting(Message::getText)
+			.containsExactly("I am going to Paris", "Paris is lovely", "Weather in Paris?");
+	}
+
+	@Test
+	void failedRunIsCompactedOnlyOnceItCompletes() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Rome is lovely")
+			.replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
+			.failure("model down")
+			.reply("Sunny in Paris");
+		Agent<String, String> agent = createCompactingWeatherAgent(chatModel);
+		agent.result("I am going to Rome", new RunIdentification("trip-1", "run-0"));
+
+		assertThatExceptionOfType(RunException.class)
+			.isThrownBy(() -> agent.result("Weather in Paris?", RUN_IDENTIFICATION));
+
+		// The failed run may go on, so its session is not compacted
+		assertThat(readSessionLog()).doesNotContain("COMPACTION");
+
+		assertThat(agent.result("Weather in Paris?", RUN_IDENTIFICATION).output()).isEqualTo("Sunny in Paris");
+
+		// The run went on from its checkpoint, and its completion compacted the session
+		assertThat(this.weatherTools.invocations).hasValue(1);
+		assertThat(readSessionLog()).endsWith("TURN.STATUS IDLE END_TURN", "COMPACTION");
+		assertThat(this.sessionService.getActiveMessages("trip-1")).extracting(Message::getMessageType)
+			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT);
+	}
+
+	@Test
+	void parkedRunIsCompactedOnlyOnceItCompletes() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Rome is lovely")
+			.replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
+			.reply("Sunny in Paris");
+		createCompactingWeatherAgent(chatModel).result("I am going to Rome", new RunIdentification("trip-1", "run-0"));
+
+		Agent<String, String> agent = ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
+			.tools(this.weatherTools)
+			.interceptor(createApprovalInterceptor())
+			.enable(createCompactingFeature())
+			.build();
+
+		assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("Weather in Paris?", RUN_IDENTIFICATION));
+
+		// The run waits for an answer, so its session is not compacted
+		assertThat(this.turnService.status("trip-1").isParked()).isTrue();
+		assertThat(readSessionLog()).doesNotContain("COMPACTION");
+
+		assertThat(agent.resumeResult(RUN_IDENTIFICATION, "approved").output()).isEqualTo("Sunny in Paris");
+		assertThat(readSessionLog()).endsWith("TURN.STATUS IDLE END_TURN", "COMPACTION");
+	}
+
+	@Test
+	void failingCompactionDoesNotFailCompletedRun() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Paris is lovely");
+		AtomicBoolean strategyCalled = new AtomicBoolean();
+		CompactionStrategy failingStrategy = request -> {
+			strategyCalled.set(true);
+			throw new IllegalStateException("summarizer down");
+		};
+
+		Agent<String, String> agent = ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
+			.enable(new SessionCheckpointFeature(this.sessionService, request -> true, failingStrategy))
+			.build();
+
+		assertThat(agent.result("I am going to Paris", RUN_IDENTIFICATION).output()).isEqualTo("Paris is lovely");
+
+		assertThat(strategyCalled).isTrue();
+		assertThat(this.turnService.status("trip-1").stopReason()).isEqualTo(StopReason.END_TURN);
+		assertThat(readSessionLog()).doesNotContain("COMPACTION");
+	}
+
+	@Test
+	void compactionIsDroppedWhenAnotherRunStartedSinceCompletion() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Rome is lovely")
+			.reply("Berlin is lovely")
+			.reply("Paris is lovely")
+			.reply("Sunny in Paris")
+			.reply("Rainy tomorrow")
+			.reply("Vienna is lovely");
+		createWeatherAgent(chatModel).result("I am going to Rome", new RunIdentification("trip-1", "run-0"));
+
+		// Another run starts on the session right after the completion, before the
+		// compaction reads the session, and fails inside a subagent that started from
+		// the messages of the session
+		AtomicBoolean anotherRunShouldFail = new AtomicBoolean(true);
+		Agent<String, String> anotherAgent = createResearchingAgent(chatModel, anotherRunShouldFail, false);
+		this.afterNextCompletionAppend.set(() -> assertThatExceptionOfType(RunException.class)
+			.isThrownBy(() -> anotherAgent.result("I am going to Paris", RUN_IDENTIFICATION)));
+
+		assertThat(createCompactingWeatherAgent(chatModel)
+			.result("I am going to Berlin", new RunIdentification("trip-1", "run-2"))
+			.output()).isEqualTo("Berlin is lovely");
+
+		// The compaction would have covered messages the subagent started from
+		assertThat(getSubagentLevel(findNewestEventOfType(AgentEventTypes.CHECKPOINT)))
+			.containsEntry("parentMessageCount", 6);
+		assertThat(readSessionLog()).doesNotContain("COMPACTION");
+
+		// So the other run still goes on from its checkpoint
+		anotherRunShouldFail.set(false);
+		assertThat(anotherAgent.result("I am going to Paris", RUN_IDENTIFICATION).output()).isEqualTo("Rainy tomorrow");
+
+		// The compaction that was dropped is made when the next run completes
+		createCompactingWeatherAgent(chatModel).result("I am going to Vienna",
+				new RunIdentification("trip-1", "run-3"));
+		assertThat(readSessionLog()).endsWith("TURN.STATUS IDLE END_TURN", "COMPACTION");
+		assertThat(this.sessionService.getActiveMessages("trip-1")).extracting(Message::getText)
+			.containsExactly("I am going to Vienna", "Vienna is lovely");
+	}
+
+	@Test
+	void compactionIsDroppedWhenAnotherRunStartsMeanwhile() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Rome is lovely")
+			.reply("Berlin is lovely")
+			.reply("Paris is lovely")
+			.reply("Sunny in Paris")
+			.reply("Rainy tomorrow");
+		createWeatherAgent(chatModel).result("I am going to Rome", new RunIdentification("trip-1", "run-0"));
+
+		// Another run starts on the session while the compaction is decided, and fails
+		// inside a subagent that started from the messages of the session
+		AtomicBoolean anotherRunShouldFail = new AtomicBoolean(true);
+		Agent<String, String> anotherAgent = createResearchingAgent(chatModel, anotherRunShouldFail, false);
+		CompactionStrategy windowStrategy = WindowCompactionStrategy.builder().lastTurns(1).build();
+		CompactionStrategy overtakenStrategy = request -> {
+			assertThatExceptionOfType(RunException.class)
+				.isThrownBy(() -> anotherAgent.result("I am going to Paris", RUN_IDENTIFICATION));
+			return windowStrategy.compact(request);
+		};
+
+		Agent<String, String> agent = ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
+			.enable(new SessionCheckpointFeature(this.sessionService, request -> true, overtakenStrategy))
+			.build();
+
+		assertThat(agent.result("I am going to Berlin", new RunIdentification("trip-1", "run-2")).output())
+			.isEqualTo("Berlin is lovely");
+
+		// The compaction would have covered messages the subagent started from
+		assertThat(getSubagentLevel(findNewestEventOfType(AgentEventTypes.CHECKPOINT)))
+			.containsEntry("parentMessageCount", 6);
+		assertThat(readSessionLog()).doesNotContain("COMPACTION");
+
+		// So the other run still goes on from its checkpoint
+		anotherRunShouldFail.set(false);
+		assertThat(anotherAgent.result("I am going to Paris", RUN_IDENTIFICATION).output()).isEqualTo("Rainy tomorrow");
 	}
 
 	@Test
@@ -1631,6 +1808,24 @@ class SessionCheckpointFeatureTests {
 	}
 
 	/**
+	 * Create an agent that compacts its session to the last turn when a run completes.
+	 */
+	private Agent<String, String> createCompactingWeatherAgent(ScriptedChatModel chatModel) {
+		return ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
+			.tools(this.weatherTools)
+			.enable(createCompactingFeature())
+			.build();
+	}
+
+	/**
+	 * Create a feature that compacts a session to its last turn when a run completes.
+	 */
+	private SessionCheckpointFeature createCompactingFeature() {
+		return new SessionCheckpointFeature(this.sessionService, request -> true,
+				WindowCompactionStrategy.builder().lastTurns(1).build());
+	}
+
+	/**
 	 * Create an agent whose tool calls need the approval of a person.
 	 */
 	private Agent<String, String> createApprovingAgent(ScriptedChatModel chatModel) {
@@ -1699,8 +1894,9 @@ class SessionCheckpointFeatureTests {
 	 * Wrap the service in a view that counts its appends, fails the one
 	 * {@link #failingAppendNumber} names, compacts the session before the one
 	 * {@link #compactingBeforeAppendNumber} names, can refuse to append on an interrupted
-	 * thread, and can create the session behind a lookup that did not find it, as
-	 * {@link #creatingSessionAfterNextLookup} says.
+	 * thread, can create the session behind a lookup that did not find it, as
+	 * {@link #creatingSessionAfterNextLookup} says, and can let something happen right
+	 * after a run completes, as {@link #afterNextCompletionAppend} says.
 	 */
 	private SessionService injectFaults(SessionService delegate) {
 		return (SessionService) Proxy.newProxyInstance(SessionService.class.getClassLoader(),
@@ -1733,12 +1929,28 @@ class SessionCheckpointFeatureTests {
 						return null;
 					}
 					try {
-						return method.invoke(delegate, args);
+						Object result = method.invoke(delegate, args);
+						if (method.getName().equals("appendEvents") && completesRun((List<SessionEvent>) args[1])) {
+							Runnable afterCompletion = this.afterNextCompletionAppend.getAndSet(null);
+							if (afterCompletion != null) {
+								afterCompletion.run();
+							}
+						}
+						return result;
 					}
 					catch (InvocationTargetException ex) {
 						throw ex.getCause();
 					}
 				});
+	}
+
+	/**
+	 * Whether the given events of one append end a session turn with a completed run.
+	 */
+	private static boolean completesRun(List<SessionEvent> appendedEvents) {
+		return appendedEvents.stream()
+			.anyMatch(event -> event.getType().equals(TurnEventTypes.STATUS)
+					&& "END_TURN".equals(String.valueOf(event.getPayload().get("stopReason"))));
 	}
 
 	/**

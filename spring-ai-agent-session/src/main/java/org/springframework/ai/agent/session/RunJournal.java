@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
@@ -40,8 +41,13 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.session.EventFilter;
 import org.springframework.ai.session.EventType;
+import org.springframework.ai.session.Session;
 import org.springframework.ai.session.SessionEvent;
 import org.springframework.ai.session.SessionService;
+import org.springframework.ai.session.compaction.CompactionRequest;
+import org.springframework.ai.session.compaction.CompactionResult;
+import org.springframework.ai.session.compaction.CompactionStrategy;
+import org.springframework.ai.session.compaction.CompactionTrigger;
 import org.springframework.util.Assert;
 
 /**
@@ -112,6 +118,12 @@ final class RunJournal {
 	 * The attempt series this attempt belongs to, set when the attempt starts.
 	 */
 	private @Nullable String attemptSeriesId;
+
+	/**
+	 * The status that ended the session turn of the completed run, set when the run
+	 * completes.
+	 */
+	private @Nullable TurnStatus completionStatus;
 
 	/**
 	 * How many messages of the main conversation the session already holds.
@@ -495,9 +507,55 @@ final class RunJournal {
 			List<Message> mainMessages = context.getRoot().getConversation().getMessages();
 			List<SessionEvent> unwrittenEvents = createUnwrittenMessageEvents(mainMessages);
 
-			this.turnService.end(this.sessionId, requireTurn(), StopReason.END_TURN,
+			this.completionStatus = this.turnService.end(this.sessionId, requireTurn(), StopReason.END_TURN,
 					(currentStatus, nextStatus) -> unwrittenEvents);
 		});
+	}
+
+	/**
+	 * Compact the main conversation after the run completed, unless anything was written
+	 * to the session since. A run that started meanwhile restored the conversation as it
+	 * was, and may resume from a checkpoint that counts on its messages. The compaction
+	 * is then dropped, and tried again when the next run completes.
+	 *
+	 * <p>
+	 * This is why {@link SessionService#compact} is not used here: it writes the
+	 * compaction on top of the events appended since it read the conversation.
+	 * @param compactionTrigger decides whether the conversation is compacted
+	 * @param compactionStrategy decides which messages leave the conversation
+	 */
+	void compactAfterCompletion(CompactionTrigger compactionTrigger, CompactionStrategy compactionStrategy) {
+
+		Assert.state(this.completionStatus != null, "The run did not complete");
+
+		// 1. Read the version before anything else. The compaction is written against
+		// it, so an append after this read drops the compaction.
+		long sessionVersion = this.sessionService.getEventVersion(this.sessionId);
+
+		// 2. Give up if another run has started on the session since the completion.
+		TurnStatus currentStatus = this.turnService.status(this.sessionId);
+		if (!Objects.equals(currentStatus.eventId(), this.completionStatus.eventId())) {
+			return;
+		}
+
+		// 3. Let the trigger and the strategy decide on the active view.
+		Session session = this.sessionService.findById(this.sessionId);
+		if (session == null) {
+			return;
+		}
+		List<SessionEvent> activeMessageEvents = this.sessionService.getEvents(this.sessionId, EventFilter.active());
+		CompactionRequest compactionRequest = CompactionRequest.of(session, activeMessageEvents);
+
+		if (!compactionTrigger.shouldCompact(compactionRequest)) {
+			return;
+		}
+		CompactionResult compactionResult = compactionStrategy.compact(compactionRequest);
+		if (compactionResult.isUnchanged()) {
+			return;
+		}
+
+		// 4. Write the compaction, unless the session changed since step 1.
+		this.sessionService.appendEvents(this.sessionId, compactionResult.toEvents(this.sessionId), sessionVersion);
 	}
 
 	/**

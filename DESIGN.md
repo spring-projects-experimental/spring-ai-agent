@@ -376,7 +376,7 @@ The `.hook(..)`, `.listener(..)` and `.interceptor(..)` builder shortcuts enable
 | --- | --- |
 | `SessionFeature` | `RunHook#onRunStart` restores the conversation of the session, a `ConversationInterceptor` only allows appending to it, and `RunHook#onRunCompletion` appends the messages of the run to it, compacting it if configured |
 | `CheckpointFeature` | `RunHook#onRunStart` restores the latest checkpoint, a `NodeInterceptor` saves one after each node, `TurnHook#onTurnProgress` one when the model requests the tool calls of a round of a `ChatClientAgent` and one after the round, and `RunHook#onRunCompletion` deletes them |
-| `SessionCheckpointFeature` | `RunHook#onRunStart` starts a turn on the session and restores the conversation and the latest checkpoint, a `NodeInterceptor` and `TurnHook#onTurnProgress` append the new messages and one checkpoint after each step, a `ConversationInterceptor` only allows appending to the conversation, and the terminal callbacks of the `RunHook` end the turn, or park it on the question of an interruption |
+| `SessionCheckpointFeature` | `RunHook#onRunStart` starts a turn on the session and restores the conversation and the latest checkpoint, a `NodeInterceptor` and `TurnHook#onTurnProgress` append the new messages and one checkpoint after each step, a `ConversationInterceptor` only allows appending to the conversation, and the terminal callbacks of the `RunHook` end the turn, or park it on the question of an interruption, compacting the conversation after a completion if configured |
 
 **Events** are immutable records implementing `AgentEvent`, an open interface, carrying a `path()`, typically the one of their context, published once with `context.getPipeline().publish(event)`.
 Each listener interface routes the events of its concern to its methods with `instanceof` checks, so a concern added by another module follows the same pattern without changing the core.
@@ -466,7 +466,10 @@ They must be thread-safe, since they run concurrently within [parallel branches]
   One run at a time holds a session: another run id is refused while a run executes or waits for an answer, and a run whose process died holds its session until it is run again or stopped.
   An interruption stores its question in the session, which then waits for the answer: `pendingQuestion(sessionId)` returns the question, and only the run that asked resumes.
   As with the `CheckpointFeature`, a run interrupted before its first checkpoint cannot be resumed.
-  The checkpoints stay in the session and never reach a prompt, and the feature does not compact the session yet.
+  The checkpoints stay in the session and never reach a prompt.
+  The conversation is optionally compacted once a run completes, after its turn has ended, and not after a failure, a stop, a cancellation or a question, since such a run can still resume.
+  For the same reason a compaction is dropped when anything was written to the session since the run completed, like the start of another run.
+  A compaction covers messages only, so the checkpoints stay, and one that is dropped, or fails, which is logged, is tried again when the next run completes.
   Enable it in place of the `SessionFeature` and the `CheckpointFeature`, on the top-level agent: a run is refused when one of them is enabled next to it.
   Enable it after the features installing other run hooks, which are called in installation order: when a hook after it fails as the run completes or is interrupted, the run fails, but its session already records it as completed, or waits for an answer.
 - **How a run resumes**: at any nesting depth, where it left off.
@@ -480,7 +483,7 @@ They must be thread-safe, since they run concurrently within [parallel branches]
   A subagent resumes when its parent invokes it with `nestedResult(..)` while resuming from the step running it, its input being ignored, or with `resumeNestedResult(..)`, without input and optionally with a value of its own: an agent wrapping another one, like an adapter converting its input and output, uses it to resume the wrapped agent with the resume value converted.
   A run has a single resume value, held by its root context: `ExecutionContext#consumeResumeValue(type)` returns and clears it without converting it, failing with a `ClassCastException` if it is not assignable to the raw type.
 - **Conversation memory**: the `SessionFeature` keeps the main conversation in a `SessionService`, keyed by the session id, optionally compacted.
-  The `SessionCheckpointFeature` keeps it there too, written with each step.
+  The `SessionCheckpointFeature` keeps it there too, written with each step, and optionally compacted when a run completes.
 - **Iteration budget**: the `GraphWalker.MAX_ITERATIONS` attribute bounds the node executions of an agent, subgraphs and subagents included, to 100 by default, high enough for long tool loops while stopping runaway cycles.
   A subagent can set its own budget, with its builder or, taking precedence, its propagation, but not raise the ones of the agents it runs in: a node execution counts against the budget of every agent it runs in, and executes only while each count is below its budget.
   The counts are restored on resume.

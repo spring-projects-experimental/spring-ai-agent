@@ -18,6 +18,8 @@ package org.springframework.ai.agent.session;
 
 import java.util.List;
 
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
 import org.jspecify.annotations.Nullable;
 import org.springaicommunity.session.turn.TurnService;
 
@@ -39,6 +41,8 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.graph.Node;
 import org.springframework.ai.session.CreateSessionRequest;
 import org.springframework.ai.session.SessionService;
+import org.springframework.ai.session.compaction.CompactionStrategy;
+import org.springframework.ai.session.compaction.CompactionTrigger;
 import org.springframework.util.Assert;
 
 /**
@@ -71,6 +75,16 @@ import org.springframework.util.Assert;
  * would go on from its checkpoint, and the new input would be dropped without a word.
  *
  * <p>
+ * With a trigger and a strategy, the conversation of the session is compacted when a run
+ * completes, after its session turn has ended, as {@link SessionFeature} does. A run that
+ * failed, was stopped or cancelled, or waits for an answer may still go on, so it is not
+ * followed by a compaction. For the same reason a compaction is dropped when anything was
+ * written to the session since the run completed: another run may have started on the
+ * conversation as it was. A compaction that is dropped, or that fails, which is logged,
+ * is tried again when the next run completes. A compaction covers messages only: the
+ * checkpoints stay in the session.
+ *
+ * <p>
  * Enable exactly one instance on the top-level agent. A run is refused when a
  * {@link SessionFeature} or a checkpoint feature is enabled next to it.
  *
@@ -93,6 +107,8 @@ public class SessionCheckpointFeature implements Feature, RunHook, AgentLifecycl
 	 */
 	public static final String UNANSWERED_TOOL_RESULT = "No result was recorded for this tool call.";
 
+	private static final Log logger = LogFactory.getLog(SessionCheckpointFeature.class);
+
 	/**
 	 * The journal of the run, only set on the root context of a run this feature started.
 	 */
@@ -109,14 +125,41 @@ public class SessionCheckpointFeature implements Feature, RunHook, AgentLifecycl
 
 	private final TurnService turnService;
 
+	private final @Nullable CompactionTrigger compactionTrigger;
+
+	private final @Nullable CompactionStrategy compactionStrategy;
+
 	/**
-	 * Keep runs in the sessions of the given service.
+	 * Keep runs in the sessions of the given service, without compaction.
 	 * @param sessionService the service that holds the sessions
 	 */
 	public SessionCheckpointFeature(SessionService sessionService) {
 		Assert.notNull(sessionService, "sessionService must not be null");
 		this.sessionService = sessionService;
 		this.turnService = new TurnService(sessionService);
+		this.compactionTrigger = null;
+		this.compactionStrategy = null;
+	}
+
+	/**
+	 * Keep runs in the sessions of the given service, and compact the conversation of a
+	 * session with {@code compactionStrategy} when a run completes and
+	 * {@code compactionTrigger} says so.
+	 * @param sessionService the service that holds the sessions
+	 * @param compactionTrigger decides whether a session is compacted
+	 * @param compactionStrategy decides which messages leave the conversation. A summary
+	 * it adds is stored through the session service, which refuses a system message
+	 * unless it is set up to store them
+	 */
+	public SessionCheckpointFeature(SessionService sessionService, CompactionTrigger compactionTrigger,
+			CompactionStrategy compactionStrategy) {
+		Assert.notNull(sessionService, "sessionService must not be null");
+		Assert.notNull(compactionTrigger, "compactionTrigger must not be null");
+		Assert.notNull(compactionStrategy, "compactionStrategy must not be null");
+		this.sessionService = sessionService;
+		this.turnService = new TurnService(sessionService);
+		this.compactionTrigger = compactionTrigger;
+		this.compactionStrategy = compactionStrategy;
 	}
 
 	@Override
@@ -308,7 +351,33 @@ public class SessionCheckpointFeature implements Feature, RunHook, AgentLifecycl
 	public void onRunCompletion(Object nodeOutput, ExecutionContext context) {
 		RunJournal runJournal = getRunJournal(context);
 		if (runJournal != null) {
+			// 1. End the session turn of the completed run.
 			runJournal.completeRun(context);
+
+			// 2. Compact the conversation, unless another run started on it meanwhile.
+			compactSession(runJournal, context.getRunId().sessionId());
+		}
+	}
+
+	/**
+	 * Compact the conversation of the session of a completed run, when compaction is
+	 * configured. A failure is logged and not thrown: the run has completed, and the next
+	 * completion compacts.
+	 * @param runJournal the journal of the completed run
+	 * @param sessionId the session of the run
+	 */
+	private void compactSession(RunJournal runJournal, String sessionId) {
+
+		if (this.compactionTrigger == null || this.compactionStrategy == null) {
+			return;
+		}
+
+		try {
+			runJournal.compactAfterCompletion(this.compactionTrigger, this.compactionStrategy);
+		}
+		catch (RuntimeException ex) {
+			logger.warn("Compaction of session '%s' failed. It is tried again when the next run completes"
+				.formatted(sessionId), ex);
 		}
 	}
 
