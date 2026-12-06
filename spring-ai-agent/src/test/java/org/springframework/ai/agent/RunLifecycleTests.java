@@ -414,6 +414,28 @@ class RunLifecycleTests {
 	}
 
 	@Test
+	void runWithoutInputIsMarkedAsResumptionBeforeRunHooksStart() {
+		List<Boolean> resumptionFlags = new ArrayList<>();
+		RunHook hook = new RunHook() {
+
+			@Override
+			public void onRunStart(ExecutionContext context) {
+				resumptionFlags.add(context.isResumption());
+			}
+
+		};
+
+		RunLifecycle.execute(context(pipeline(hook)), "input", ctx -> {
+		}, ctx -> "done");
+		Throwable thrown = catchThrowable(() -> RunLifecycle.execute(context(pipeline(hook)), null, ctx -> {
+			throw new IllegalStateException("nothing to resume");
+		}, ctx -> "done"));
+
+		assertThat(thrown).isInstanceOf(RunException.class).hasRootCauseMessage("nothing to resume");
+		assertThat(resumptionFlags).containsExactly(false, true);
+	}
+
+	@Test
 	void hookImplementingSeveralInterfacesIsInstalledOnce() {
 		RecordingHook hook = new RecordingHook("a");
 		ExecutionPipeline pipeline = pipeline(hook);

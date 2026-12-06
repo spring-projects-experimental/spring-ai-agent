@@ -108,6 +108,8 @@ public class ExecutionContext {
 
 	private @Nullable Object inputValue;
 
+	private boolean resumption;
+
 	/**
 	 * Constructor for root contexts.
 	 * @param runId the run identification
@@ -462,6 +464,28 @@ public class ExecutionContext {
 				() -> "The resume state can only be set on a root context, not on the context at path '%s'"
 					.formatted(getPath()));
 		this.resumeState = resumeState;
+	}
+
+	/**
+	 * Mark the run of this root context as a resumption: the caller gave no input and
+	 * expects the run to go on from the state a feature restores.
+	 * @throws IllegalStateException if this context is not a root context
+	 */
+	void markResumption() {
+		Assert.state(this.parent == null,
+				() -> "Only a root context can be marked as a resumption, not the context at path '%s'"
+					.formatted(getPath()));
+		this.root.resumption = true;
+	}
+
+	/**
+	 * Whether the run was started by a resume call, like
+	 * {@link Agent#resumeResult(RunIdentification, Object)}, and so has no input. Known
+	 * when {@link RunHook#onRunStart} is called, so that a durability feature can tell a
+	 * resume from a new run.
+	 */
+	public boolean isResumption() {
+		return this.root.resumption;
 	}
 
 	/**

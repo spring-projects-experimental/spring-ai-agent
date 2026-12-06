@@ -402,6 +402,7 @@ They are named `on` + the event published right after them, while `before`/`afte
 | Subagents only | `AgentLifecycleHook` checking `context.getParent() != null` | `AgentLifecycleListener` checking `!event.path().isEmpty()` |
 
 - **`RunHook`** (`onRunStart`, `onRunCompletion`, `onRunFailure`, `onRunInterruption`) is invoked on the root context, each resumption included.
+  `ExecutionContext#isResumption()` tells an `onRunStart` hook whether the call is a resumption.
   **`AgentLifecycleHook`** (`onAgentStart`, ...) is invoked for every agent invocation.
   A subgraph is part of the same agent, so its nested context invokes no `AgentLifecycleHook`.
 - **Exactly one terminal callback** is invoked on each hook whose start callback returned normally, so a hook releasing what it set up must do it in all three.

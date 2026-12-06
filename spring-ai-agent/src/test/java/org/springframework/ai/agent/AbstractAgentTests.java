@@ -333,6 +333,36 @@ class AbstractAgentTests {
 	}
 
 	@Test
+	void runHooksKnowWhetherRunIsResumption() {
+		List<Boolean> resumptionFlags = new CopyOnWriteArrayList<>();
+		EchoAgent agent = EchoAgent.builder().enable(new Feature() {
+
+			@Override
+			public void install(ExecutionPipeline.Builder pipeline) {
+				pipeline.installHook(new RunHook() {
+
+					@Override
+					public void onRunStart(ExecutionContext context) {
+						// Known before the resume state and the resume value are set
+						resumptionFlags.add(context.isResumption());
+					}
+
+				});
+				pipeline.resumable();
+			}
+
+		}).build();
+
+		agent.result("hello", RunIdentification.random());
+		assertThatExceptionOfType(RunException.class)
+			.isThrownBy(() -> agent.resumeResult(RunIdentification.random(), "yes"))
+			.havingCause()
+			.withMessageContaining("nothing to resume");
+
+		assertThat(resumptionFlags).containsExactly(false, true);
+	}
+
+	@Test
 	void resumeResultWithNothingToResumeFails() {
 		List<AgentEvent> events = new CopyOnWriteArrayList<>();
 		EchoAgent agent = EchoAgent.builder().askConfirmation().enable(new Feature() {

@@ -70,6 +70,11 @@ public final class RunLifecycle {
 			Consumer<ExecutionContext> initialize, Function<ExecutionContext, O> body) {
 		ExecutionPipeline pipeline = context.getPipeline();
 		LifecycleHooks<RunHook> hooks = new LifecycleHooks<>(pipeline, RunHook.class);
+		if (input == null) {
+			// Set before the run hooks start. The resume value is only set by initialize,
+			// so without the mark onRunStart could not tell a resume call from a new run
+			context.markResumption();
+		}
 		try {
 			hooks.start(hook -> hook.onRunStart(context));
 			initialize.accept(context);

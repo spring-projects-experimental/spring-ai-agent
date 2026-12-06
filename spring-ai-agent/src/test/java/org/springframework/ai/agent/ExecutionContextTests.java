@@ -258,6 +258,22 @@ class ExecutionContextTests {
 	}
 
 	@Test
+	void resumptionIsMarkedOnRootContextAndKnownByNestedOnes() {
+		ExecutionContext root = TestContexts.root();
+		ExecutionContext nested = TestContexts.nested(root, "nested", ExecutionContextPropagation.ISOLATED);
+		assertThat(root.isResumption()).isFalse();
+		assertThat(nested.isResumption()).isFalse();
+
+		assertThatIllegalStateException().isThrownBy(nested::markResumption)
+			.withMessage("Only a root context can be marked as a resumption, not the context at path 'nested/'");
+		assertThat(nested.isResumption()).isFalse();
+
+		root.markResumption();
+		assertThat(root.isResumption()).isTrue();
+		assertThat(nested.isResumption()).isTrue();
+	}
+
+	@Test
 	void attributeIsImmutableOnceSet() {
 		ExecutionContext context = TestContexts.root(new RunIdentification("s-1", "r-1"));
 		context.setAttribute(CLOCK, FIXED);
