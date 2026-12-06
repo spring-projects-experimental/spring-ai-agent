@@ -374,7 +374,7 @@ The `.hook(..)`, `.listener(..)` and `.interceptor(..)` builder shortcuts enable
 | Feature | Extension points |
 | --- | --- |
 | `SessionFeature` | `RunHook#onRunStart` restores the conversation of the session, a `ConversationInterceptor` only allows appending to it, and `RunHook#onRunCompletion` appends the messages of the run to it, compacting it if configured |
-| `CheckpointFeature` | `RunHook#onRunStart` restores the latest checkpoint, a `NodeInterceptor` saves one after each node, `TurnHook#onTurnProgress` one after each tool round of a `ChatClientAgent`, and `RunHook#onRunCompletion` deletes them |
+| `CheckpointFeature` | `RunHook#onRunStart` restores the latest checkpoint, a `NodeInterceptor` saves one after each node, `TurnHook#onTurnProgress` one when the model requests the tool calls of a round of a `ChatClientAgent` and one after the round, and `RunHook#onRunCompletion` deletes them |
 
 **Events** are immutable records implementing `AgentEvent`, an open interface, carrying a `path()`, typically the one of their context, published once with `context.getPipeline().publish(event)`.
 Each listener interface routes the events of its concern to its methods with `instanceof` checks, so a concern added by another module follows the same pattern without changing the core.
@@ -383,7 +383,7 @@ Each listener interface routes the events of its concern to its methods with `in
 | --- | --- | --- | --- | --- |
 | `RunStartedEvent`, `RunCompletedEvent`, `RunFailedEvent`, `RunInterruptedEvent` | By the top-level agent only, when the run starts or resumes, and when it ends | `RunListener` | `RunHook` | |
 | `AgentStartedEvent`, `AgentResumedEvent`, `AgentCompletedEvent`, `AgentFailedEvent`, `AgentInterruptedEvent` | By every agent, the top-level one and subagents, around its invocation | `AgentLifecycleListener` | `AgentLifecycleHook` | |
-| `TurnProgressedEvent` | When a `ChatClientAgent` completes a round of its tool loop | `AgentListener<TurnProgressedEvent>` | `TurnHook` | |
+| `TurnProgressedEvent` | When the model of a `ChatClientAgent` requests the tool calls of a round of its tool loop, and when the round completes | `AgentListener<TurnProgressedEvent>` | `TurnHook` | |
 | `NodeStartedEvent`, `NodeCompletedEvent`, `NodeFailedEvent` | Around each node execution | `NodeListener` | | `NodeInterceptor` |
 | `ModelCallStartedEvent`, `ModelCallCompletedEvent`, `ModelCallFailedEvent` | Around each model call | `ModelListener` | | `ModelCallInterceptor` |
 | `ModelFrameEvent` | For each content frame of a model response: its deltas with model streaming, then its complete frames | `ModelListener` | | |
@@ -406,7 +406,7 @@ They are named `on` + the event published right after them, while `before`/`afte
   A subgraph is part of the same agent, so its nested context invokes no `AgentLifecycleHook`.
 - **Exactly one terminal callback** is invoked on each hook whose start callback returned normally, so a hook releasing what it set up must do it in all three.
   A hook whose start callback throws must clean up itself.
-- **`TurnHook#onTurnProgress(step, context)`** is invoked by the `CheckpointAdvisor` of a `ChatClientAgent` after each round of its tool loop, before the `TurnProgressedEvent`, at any nesting level.
+- **`TurnHook#onTurnProgress(step, context)`** is invoked by the `CheckpointAdvisor` of a `ChatClientAgent` when the model requests the tool calls of a round of its tool loop, and after the round, before the `TurnProgressedEvent`, at any nesting level.
 
 ### Lifecycles
 
@@ -449,8 +449,9 @@ They must be thread-safe, since they run concurrently within [parallel branches]
 - **`CheckpointFeature`** saves a checkpoint after each node and each turn progress, with an `InMemoryCheckpointStore` or a `FileCheckpointStore`.
   Running the same `RunIdentification` again after a crash resumes after the last completed step, inside subgraphs and subagents included.
   The checkpoints of a run are deleted once it completes.
-  An interrupted run resumes from its last checkpoint, executing again the step that interrupted it, so it can only be resumed if a graph node or a tool round completed before the interruption.
-  For a `ChatClientAgent`, the `CheckpointAdvisor` appends each completed tool round to the conversation and reports a turn progress, so the tools of previous rounds are not executed again.
+  An interrupted run resumes from its last checkpoint, executing again the step that interrupted it, so it can only be resumed if a graph node completed, or the model of a `ChatClientAgent` requested tool calls, before the interruption.
+  For a `ChatClientAgent`, the `CheckpointAdvisor` reports a turn progress when the model requests the tool calls of a round, keeping the request in the storage of the context, and again when it appends the completed round to the conversation.
+  So the tools of previous rounds are not executed again, and a turn interrupted by a tool resumes with the tool calls the model requested, without calling the model again.
 - **How a run resumes**: at any nesting depth, where it left off.
   A graph follows its edges again from the output of the last completed node, so its edge conditions and transformers must be pure.
   A [parallel node](#parallel-execution) is atomic: it is executed again as a whole.
@@ -544,6 +545,7 @@ Setting an attribute twice on the same context fails, except that the factory of
 ## Known limitations
 
 - **Parallel branches.** `ThreadLocal`s, like the ones of tracing or logging, are not propagated to their threads.
-- **Agents as tools.** The context of a subagent exposed as a tool is named after the tool, which is not unique when the model calls it more than once in a run, so resuming from a checkpoint taken inside it fails.
+- **Agents as tools.** Resuming from a checkpoint taken inside a subagent exposed as a tool only works when a `ChatClientAgent` calls it as the only agent tool of a model reply.
+  When a reply calls several, the resume state of the subagent is given to the first one that is called again, whatever its name, and when a graph agent calls the tool, resuming fails.
 - **Reactor.** Model streaming currently adapts a Reactor `Flux` to a `Source`, and a `ChatClientAgent` with model streaming runs its tools and later model rounds, with their hooks and interceptors, on Reactor's `boundedElastic` threads, without the `ThreadLocal`s of the agent thread.
   The target is to replace this Reactor-based infrastructure with a pure `Source` one in Spring AI 3.0.

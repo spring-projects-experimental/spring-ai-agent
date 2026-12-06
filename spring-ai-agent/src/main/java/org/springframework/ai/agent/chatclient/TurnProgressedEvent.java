@@ -22,7 +22,7 @@ import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.ResumeState;
 
 /**
- * Published when a {@link ChatClientAgent} completes a round of its tool loop, once the
+ * Published when a turn of an agent reaches a point it can be resumed from, once the
  * {@link TurnHook turn hooks} succeeded. The {@link ExecutionContext#getConversation()
  * conversation} and {@link ExecutionContext#getStorage() storage} of the context the
  * event is published from are enough to resume the turn, see {@link ResumeState}.
