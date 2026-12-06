@@ -41,9 +41,10 @@ import org.springframework.ai.agent.RunEvent.RunStartedEvent;
  * initialization or a hook is treated as a failure.
  *
  * <p>
- * Cancellation does not publish a failure event. A failure publishing a terminal event
- * does not produce another terminal event. {@link Error Errors} propagate without
- * terminal hooks or events.
+ * Cancellation is reported to cancellation hooks, which are the failure hooks by default,
+ * and does not publish a failure event. A failure publishing a terminal event does not
+ * produce another terminal event. {@link Error Errors} propagate without terminal hooks
+ * or events.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard
@@ -126,8 +127,18 @@ public final class RunLifecycle {
 		if (suppressed != null) {
 			error.addSuppressed(suppressed);
 		}
-		hooks.fail(hook -> hook.onRunFailure(error, context), error);
-		if (!AgentRun.isCancellation(ex)) {
+		// Decided before the hooks run, as a hook may clear the interrupt status
+		boolean cancelled = AgentRun.isCancellation(ex);
+		hooks.fail(hook -> {
+			if (cancelled) {
+				hook.onRunCancellation(error, context);
+			}
+			else {
+				hook.onRunFailure(error, context);
+			}
+		}, error);
+		// Asked again: the run may have been cancelled while its hooks ran
+		if (!cancelled && !AgentRun.isCancellation(ex)) {
 			// Otherwise the consumer is gone, and publishing would fail again
 			context.getPipeline().publish(new RunFailedEvent(context.getPath(), error));
 		}

@@ -401,11 +401,12 @@ They are named `on` + the event published right after them, while `before`/`afte
 | Every agent | `AgentLifecycleHook` | `AgentLifecycleListener` |
 | Subagents only | `AgentLifecycleHook` checking `context.getParent() != null` | `AgentLifecycleListener` checking `!event.path().isEmpty()` |
 
-- **`RunHook`** (`onRunStart`, `onRunCompletion`, `onRunFailure`, `onRunInterruption`) is invoked on the root context, each resumption included.
+- **`RunHook`** (`onRunStart`, `onRunCompletion`, `onRunFailure`, `onRunCancellation`, `onRunInterruption`) is invoked on the root context, each resumption included.
   `ExecutionContext#isResumption()` tells an `onRunStart` hook whether the call is a resumption.
   **`AgentLifecycleHook`** (`onAgentStart`, ...) is invoked for every agent invocation.
   A subgraph is part of the same agent, so its nested context invokes no `AgentLifecycleHook`.
-- **Exactly one terminal callback** is invoked on each hook whose start callback returned normally, so a hook releasing what it set up must do it in all three.
+- **Exactly one terminal callback** is invoked on each hook whose start callback returned normally, so a hook releasing what it set up must do it in all of them.
+  `onRunCancellation` calls `onRunFailure` by default, for a hook that does not tell a cancellation from a failure.
   A hook whose start callback throws must clean up itself.
 - **`TurnHook#onTurnProgress(step, context)`** is invoked by the `CheckpointAdvisor` of a `ChatClientAgent` when the model requests the tool calls of a round of its tool loop, and after the round, before the `TurnProgressedEvent`, at any nesting level.
 
@@ -419,7 +420,7 @@ A run ends with at most one terminal event, none when it is cancelled or fails w
 - **Failure**: a `RuntimeException` is wrapped in a `RunException`, unless it is already one of this run, the `onRunFailure` hooks run, then the `RunFailedEvent` is published.
   An `InteractionRequiredException` thrown by a hook is a failure, not an interruption.
 - **Interruption**: an `InteractionRequiredException` thrown by the agent runs the `onRunInterruption` hooks, publishes the `RunInterruptedEvent` and is thrown as is, through each enclosing agent.
-- **Cancellation**: a cancelled run invokes the `onRunFailure` hooks but publishes no `RunFailedEvent`, and its consumer receives the cancellation as the failure of the stream.
+- **Cancellation**: a cancelled run invokes the `onRunCancellation` hooks, which call `onRunFailure` by default, but publishes no `RunFailedEvent`, and its consumer receives the cancellation as the failure of the stream.
   An `Error` propagates without hooks nor events.
 
 ### Listeners
