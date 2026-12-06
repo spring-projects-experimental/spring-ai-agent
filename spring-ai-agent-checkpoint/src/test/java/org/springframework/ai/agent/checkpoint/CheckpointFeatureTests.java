@@ -1197,6 +1197,7 @@ class CheckpointFeatureTests {
 	@Test
 	void chatClientAgentResumesAgentToolInterruptedAfterItsFirstNode() {
 		AtomicInteger prepared = new AtomicInteger();
+		AtomicInteger confirmed = new AtomicInteger();
 		Node<Question, String> prepare = AgentNodes.builder("prepare")
 			.inputType(Question.class)
 			.outputType(String.class)
@@ -1214,6 +1215,7 @@ class CheckpointFeatureTests {
 					throw new InteractionRequiredException("Confirm " + trip + "?", ctx.getRunId(),
 							ctx.getPath() + "confirm");
 				}
+				confirmed.incrementAndGet();
 				return trip + " is " + confirmation;
 			})
 			.build();
@@ -1235,6 +1237,9 @@ class CheckpointFeatureTests {
 
 		assertThat(agent.resumeResult(e.getRunId(), "confirmed").output()).isEqualTo("The trip is booked");
 		assertThat(prepared).hasValue(1);
+		// The agent tool went on with the answer, without the model being asked for
+		// its tool call again
+		assertThat(confirmed).hasValue(1);
 		assertThat(chatModel.getPrompts()).hasSize(2);
 	}
 
