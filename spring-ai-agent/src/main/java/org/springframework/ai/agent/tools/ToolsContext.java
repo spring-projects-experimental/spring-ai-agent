@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.ai.agent.ExecutionContext;
+import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallCompletedEvent;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallFailedEvent;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallStartedEvent;
@@ -68,7 +69,14 @@ public class ToolsContext {
 	 * failing, is published as a {@link ToolCallFailedEvent}, then turned into the result
 	 * sent to the model, like a {@code ChatClient} does by default, so the model can
 	 * recover. Other exceptions fail the call.
+	 * <p>
+	 * An {@link InteractionRequiredException} thrown by a tool is not sent to the model:
+	 * it is thrown as is to the interceptors, including when a {@code @Tool} method or a
+	 * function wraps it in a {@link ToolExecutionException}, so that it interrupts the
+	 * run.
 	 * @throws IllegalStateException if no tool has the name the interceptors proceed with
+	 * @throws InteractionRequiredException if the tool or an interceptor interrupts the
+	 * run
 	 */
 	public ToolResult executeToolCall(ToolCall toolCall, ExecutionContext context) {
 		String path = context.getPath();
@@ -95,7 +103,17 @@ public class ToolsContext {
 		if (tcb == null) {
 			throw new IllegalStateException("Tool Callback could not be resolved: " + name);
 		}
-		return tcb.call(arguments, new ToolContext(Map.of(ExecutionContext.KEY, context)));
+		try {
+			return tcb.call(arguments, new ToolContext(Map.of(ExecutionContext.KEY, context)));
+		}
+		catch (ToolExecutionException ex) {
+			// @Tool methods and functions wrap what they throw: an interruption is not a
+			// failure the model can recover from
+			if (ex.getCause() instanceof InteractionRequiredException interruption) {
+				throw interruption;
+			}
+			throw ex;
+		}
 	}
 
 	/**
