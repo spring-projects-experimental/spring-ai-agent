@@ -67,6 +67,7 @@ import org.springframework.ai.agent.chatclient.TurnHook;
 import org.springframework.ai.agent.serialization.SerializableStorage.Key;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.messages.part.MediaPart;
 import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.util.Assert;
@@ -183,7 +184,7 @@ public class A2ANativeRemoteAgent extends AbstractAgent<List<Part<?>>, List<Arti
 		}
 	}
 
-	static org.springframework.ai.chat.messages.Message toSpringAIMessage(Message message) {
+	private static org.springframework.ai.chat.messages.Message toSpringAIMessage(Message message) {
 		if (message.role() == Role.ROLE_USER) {
 			return UserMessage.builder()
 				.parts(message.parts().stream().map(A2ANativeRemoteAgent::toSpringAIMessagePart).toList())
@@ -213,6 +214,18 @@ public class A2ANativeRemoteAgent extends AbstractAgent<List<Part<?>>, List<Arti
 		}
 		else {
 			throw new IllegalStateException();
+		}
+	}
+
+	static Part<?> toA2APart(MessagePart springAi) {
+		if (springAi instanceof org.springframework.ai.chat.messages.part.TextPart textPart) {
+			return new TextPart(textPart.text());
+		}
+		else if (springAi instanceof MediaPart mp) {
+			throw new UnsupportedOperationException("TODO");
+		}
+		else {
+			throw new UnsupportedOperationException("Unsupported");
 		}
 	}
 

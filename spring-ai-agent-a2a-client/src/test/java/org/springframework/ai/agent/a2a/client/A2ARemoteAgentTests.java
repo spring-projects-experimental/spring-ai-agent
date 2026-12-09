@@ -82,8 +82,33 @@ public class A2ARemoteAgentTests {
 					List.of(new AgentInterface(InProcessClientTransportProvider.PROTOCOL, "inprocess://test")));
 	}
 
-	private <I, O> Agent<I, List<O>> agentFor(AgentExecutor agentExecutor, boolean serverSupportsStreaming,
+	private <I, O> Agent<I, List<O>> agentForListOutput(AgentExecutor agentExecutor, boolean serverSupportsStreaming,
 			ParameterizedTypeReference<I> inputType, ParameterizedTypeReference<O> outputElementType) throws Exception {
+		CardAndHandler cardAndHandler = buildRequestHandler(agentExecutor, serverSupportsStreaming);
+
+		return A2ARemoteAgent.builder(cardAndHandler.card())
+			.inputType(inputType)
+			.outputElementType(outputElementType)
+			.configureClient(cb -> cb.withTransport(InProcessClientTransport.class,
+					new InProcessClientTransportConfig(cardAndHandler.handler())))
+			.build();
+
+	}
+
+	private <I, O> Agent<I, O> agentForOutput(AgentExecutor agentExecutor, boolean serverSupportsStreaming,
+			ParameterizedTypeReference<I> inputType, ParameterizedTypeReference<O> outputType) throws Exception {
+		CardAndHandler cardAndHandler = buildRequestHandler(agentExecutor, serverSupportsStreaming);
+
+		return A2ARemoteAgent.builder(cardAndHandler.card())
+			.inputType(inputType)
+			.outputType(outputType)
+			.configureClient(cb -> cb.withTransport(InProcessClientTransport.class,
+					new InProcessClientTransportConfig(cardAndHandler.handler())))
+			.build();
+
+	}
+
+	private static CardAndHandler buildRequestHandler(AgentExecutor agentExecutor, boolean serverSupportsStreaming) {
 		AgentCard card = cardBuilder(serverSupportsStreaming).build();
 		InMemoryTaskStore taskStore = new InMemoryTaskStore();
 		MainEventBus eventBus = new MainEventBus();
@@ -110,14 +135,7 @@ public class A2ARemoteAgentTests {
 		Field f = ReflectionUtils.findField(DefaultRequestHandler.class, "consumptionCompletionTimeoutSeconds");
 		ReflectionUtils.makeAccessible(f);
 		ReflectionUtils.setField(f, handler, 10);
-
-		return A2ARemoteAgent.builder(card)
-			.inputType(inputType)
-			.outputElementType(outputElementType)
-			.configureClient(
-					cb -> cb.withTransport(InProcessClientTransport.class, new InProcessClientTransportConfig(handler)))
-			.build();
-
+		return new CardAndHandler(card, handler);
 	}
 
 	@Test
@@ -133,13 +151,34 @@ public class A2ARemoteAgentTests {
 			emitter.complete();
 		};
 
-		Agent<String, List<String>> agent = agentFor(executor, false, ParameterizedTypeReference.forType(String.class),
-				ParameterizedTypeReference.forType(String.class));
+		Agent<String, List<String>> agent = agentForListOutput(executor, false,
+				ParameterizedTypeReference.forType(String.class), ParameterizedTypeReference.forType(String.class));
 
 		AgentRunResult<List<String>> result = agent.run("hello", RunIdentification.random(), true).result();
 
 		assertThat(result.output()).hasSize(1);
 		assertThat(result.output().get(0)).isEqualTo("the artifact");
+
+	}
+
+	@Test
+	void supportSimpleMessageResults() throws Exception {
+		AgentExecutor executor = (context, emitter) -> emitter
+			.complete(Message.builder().role(Role.ROLE_AGENT).parts(List.of(new TextPart("Some text"))).build());
+
+		CardAndHandler cardAndHandler = buildRequestHandler(executor, false);
+
+		Agent<String, String> agent = A2ARemoteAgent.builder(cardAndHandler.card())
+			.inputType(new ParameterizedTypeReference<String>() {
+			})
+			.outputConverter(new ParameterizedTypeReference<String>() {
+			}, A2ARemoteAgentBuilder.promoteLastMessageToArtifactThen(A2ARemoteAgentBuilder::defaultOutputConverter))
+			.configureClient(cb -> cb.withTransport(InProcessClientTransport.class,
+					new InProcessClientTransportConfig(cardAndHandler.handler())))
+			.build();
+
+		AgentRunResult<String> result = agent.run("hello", RunIdentification.random(), true).result();
+		assertThat(result.output()).isEqualTo("Some text");
 
 	}
 
@@ -164,8 +203,8 @@ public class A2ARemoteAgentTests {
 				.build());
 		};
 
-		Agent<String, List<String>> agent = agentFor(executor, true, ParameterizedTypeReference.forType(String.class),
-				ParameterizedTypeReference.forType(String.class));
+		Agent<String, List<String>> agent = agentForListOutput(executor, true,
+				ParameterizedTypeReference.forType(String.class), ParameterizedTypeReference.forType(String.class));
 
 		Graph<String, String> biggerGraph = Graph.sequence()
 			.inputType(String.class)
@@ -186,6 +225,9 @@ public class A2ARemoteAgentTests {
 
 		}
 
+	}
+
+	private record CardAndHandler(AgentCard card, DefaultRequestHandler handler) {
 	}
 
 }

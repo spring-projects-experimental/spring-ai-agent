@@ -19,6 +19,7 @@ package org.springframework.ai.agent.a2a.client;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
@@ -33,6 +34,7 @@ import tools.jackson.databind.ObjectMapper;
 import org.springframework.ai.agent.AbstractAgentBuilder;
 import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.ExecutionContext;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.core.ResolvableType;
 import org.springframework.util.Assert;
@@ -102,7 +104,7 @@ public class A2ARemoteAgentBuilder<I, O> extends AbstractAgentBuilder<A2ARemoteA
 		return new A2ARemoteAgent<>(this, underlying, this.inputConverter, this.outputConverter);
 	}
 
-	private static List<Part<?>> defaultInputConverter(Object o, ExecutionContext context) {
+	public static List<Part<?>> defaultInputConverter(Object o, ExecutionContext context) {
 		if (o instanceof Iterable<?> iterable) {
 			List<Part<?>> result = new ArrayList<>();
 			for (Object object : iterable) {
@@ -125,19 +127,57 @@ public class A2ARemoteAgentBuilder<I, O> extends AbstractAgentBuilder<A2ARemoteA
 		}
 	}
 
-	private static <T> T defaultOutputConverter(List<Artifact> artifacts, ExecutionContext context) {
+	public static <T> T defaultOutputConverter(List<Artifact> artifacts, ExecutionContext context) {
 		if (artifacts.size() == 1) {
 			return defaultOutputElementConverter(artifacts.get(0), context);
 		}
 		else {
 			// Provide your own outputConverter logic to support these cases
 			throw new UnsupportedOperationException(
-					"Default conversion does not support more than one artifact result");
+					"Default conversion does not support zero or more-than-one artifact result. Consider using promoteLastMessageToArtifactThen()");
 		}
 	}
 
+	/**
+	 * Lifts the provided outputConverter function so that we first look at the artifacts
+	 * list, and if it is empty, use the last conversation message (provided it is an
+	 * assistant message, ie a Role.Agent message) as a synthetic artifact result. All
+	 * other cases end up forwarding the artifact list as-is.
+	 * <p>
+	 * This helps with agents that don't use a task result at all, or mis-use the message
+	 * exchange as a way to convey result.
+	 */
+	public static <T> BiFunction<List<Artifact>, ExecutionContext, T> promoteLastMessageToArtifactThen(
+			BiFunction<List<Artifact>, ExecutionContext, T> outputConverter) {
+		return (artifacts, ctx) -> {
+			if (artifacts.isEmpty()) {
+				var conversation = ctx.getConversation().getMessages();
+				if (!conversation.isEmpty()
+						&& conversation.get(conversation.size() - 1) instanceof AssistantMessage assistantMessage) {
+					List<Part<?>> parts = assistantMessage.getParts()
+						.stream()
+						.<Part<?>>map(A2ANativeRemoteAgent::toA2APart)
+						.toList();
+					Artifact artifact = Artifact.builder()
+						.artifactId(UUID.randomUUID().toString())
+						.parts(parts)
+						.build();
+					return outputConverter.apply(List.of(artifact), ctx);
+				}
+				else {
+					// Otherwise, forward downstream and hope some other logic does the
+					// job
+					return outputConverter.apply(artifacts, ctx);
+				}
+			}
+			else {
+				return outputConverter.apply(artifacts, ctx);
+			}
+		};
+	}
+
 	@SuppressWarnings("unchecked")
-	private static <U> U defaultOutputElementConverter(Artifact artifact, ExecutionContext context) {
+	public static <U> U defaultOutputElementConverter(Artifact artifact, ExecutionContext context) {
 		if (artifact.parts().size() == 1) {
 			if (artifact.parts().get(0) instanceof TextPart textPart) {
 				return (U) textPart.text();
@@ -257,7 +297,7 @@ public class A2ARemoteAgentBuilder<I, O> extends AbstractAgentBuilder<A2ARemoteA
 			// A bit weird to only accept a single type, but this keeps the builder API
 			// consistent with other builders in the project
 			// Revise this list if defaultOutputConverter() and downstream default
-			// converters used end up supporting more that String
+			// converters used end up supporting more than String
 			Assert.isTrue(ParameterizedTypeReference.forType(String.class).equals(outputType),
 					"only String outputType is supported when no custom converter is provided");
 			return this.outputConverter(outputType, A2ARemoteAgentBuilder::defaultOutputConverter);
