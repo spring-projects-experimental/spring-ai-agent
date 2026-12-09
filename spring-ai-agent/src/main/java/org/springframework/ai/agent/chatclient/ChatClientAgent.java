@@ -62,12 +62,18 @@ import org.springframework.util.Assert;
  * obtain the context through {@link ExecutionContext#from(Map)}.
  *
  * <p>
- * Completed tool rounds notify {@link TurnHook turn hooks} and publish
+ * A tool call request, the assistant message where the model requests tool calls, and
+ * then the completed tool round, notify {@link TurnHook turn hooks} and publish
  * {@link TurnProgressedEvent}. With checkpointing enabled, a resumed turn continues after
- * its last completed round. This requires the client's tool-loop conversation history to
- * remain enabled. Per-call {@link ChatOptions} are not restored. Tools that interrupt a
- * run can obtain the resume value through
- * {@link ExecutionContext#consumeResumeValue(ParameterizedTypeReference)}.
+ * its last completed round. If the model had already requested the tool calls of the next
+ * round, the turn executes them without calling the model again, so a tool that
+ * interrupts a run is called again with the arguments it interrupted with, in the first
+ * round too. This requires the client's tool-loop conversation history to remain enabled.
+ * Per-call {@link ChatOptions} are not restored. Tools that interrupt a run can obtain
+ * the resume value through
+ * {@link ExecutionContext#consumeResumeValue(ParameterizedTypeReference)}. The tool calls
+ * of a resumed turn are read from its checkpoint, so a checkpoint store must not be
+ * writable by the end users of the agent.
  *
  * <p>
  * With model streaming, later model rounds and tool calls may execute on Reactor threads.
@@ -145,25 +151,31 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 	@Override
 	protected O execute(I input, ExecutionContext context) {
 		Prompt incoming = this.toPrompt.apply(input);
-		return turn(incoming.getInstructions(), incoming.getOptions(), context);
+		return turn(incoming.getInstructions(), incoming.getOptions(), null, context);
 	}
 
 	/**
-	 * Resume the turn after its last completed tool round.
+	 * Resume the turn after its last completed tool round, with the tool calls the model
+	 * requested since, if any.
 	 */
 	@Override
 	protected O resume(ExecutionContext context) {
 		Assert.state(context.restoreResumeState(ResumeState.class) != null,
 				"The agent has no resume state to resume from");
-		return turn(List.of(), null, context);
+		AssistantMessage pendingToolCallRequest = context.getStorage()
+			.getOrNull(CheckpointAdvisor.PENDING_TOOL_CALL_REQUEST);
+		return turn(List.of(), null, pendingToolCallRequest, context);
 	}
 
 	/**
 	 * Execute the turn on the conversation of the context, followed by its input.
 	 * @param inputMessages the input messages to append to the conversation, empty when
 	 * resuming, the conversation already holding them
+	 * @param pendingToolCallRequest when resuming, the tool call request the turn starts
+	 * with, in place of a model call, or {@code null}
 	 */
-	private O turn(List<Message> inputMessages, @Nullable ChatOptions options, ExecutionContext context) {
+	private O turn(List<Message> inputMessages, @Nullable ChatOptions options,
+			@Nullable AssistantMessage pendingToolCallRequest, ExecutionContext context) {
 		Conversation conversation = context.getConversation();
 		List<Message> messages = new ArrayList<>(conversation.getMessages());
 		messages.addAll(inputMessages);
@@ -171,7 +183,7 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 		boolean modelStreaming = context.isModelStreaming();
 		// The ModelEventsAdvisor appends the input once the first model round completes
 		ModelEventsAdvisor modelEventsAdvisor = new ModelEventsAdvisor(context, inputMessages);
-		CheckpointAdvisor checkpointAdvisor = new CheckpointAdvisor(context, TURN);
+		CheckpointAdvisor checkpointAdvisor = new CheckpointAdvisor(context, TURN, pendingToolCallRequest);
 		ChatClientRequestSpec request = this.chatClient.prompt(toSend).advisors(advisors -> {
 			advisors.param(ExecutionContext.KEY, context)
 				.advisors(modelEventsAdvisor, new ToolEventsAdvisor(context), checkpointAdvisor);

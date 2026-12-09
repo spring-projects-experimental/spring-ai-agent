@@ -45,7 +45,7 @@ All the dependencies use the `org.springframework.experimental.ai` group id.
 | --- | --- |
 | `spring-ai-agent` | Agents, graph-based workflows, synchronous and asynchronous runs, execution contexts, events, features and model streaming, under `org.springframework.ai.agent` |
 | `spring-ai-agent-checkpoint` | `CheckpointFeature`, to resume a run after a crash or an interruption |
-| `spring-ai-agent-session` | `SessionFeature`, to keep conversations in a spring-ai-session `SessionService` |
+| `spring-ai-agent-session` | `SessionFeature`, to keep conversations in a spring-ai-session `SessionService`, and `SessionCheckpointFeature`, to keep runs there too and resume them |
 | `spring-ai-agent-a2a-client` | `A2ARemoteAgent` and `A2ANativeRemoteAgent`, to call a remote A2A (Agent2Agent) agent as a Spring AI agent, under `org.springframework.ai.agent.a2a.client` |
 | `spring-ai-agent-a2a-server` | `AgentExecutorAdapter` and `ConvertingAgent`, to expose a Spring AI agent as a remote-callable A2A agent, under `org.springframework.ai.agent.a2a.server` |
 
@@ -78,6 +78,7 @@ The tests run offline with a `ScriptedChatModel`: replace it with a real `ChatMo
 | Conversations kept in a session by the `SessionFeature`, for a graph-based agent and a `ChatClientAgent` | [`ConversationMemoryTests`](integration-tests/src/test/java/org/springframework/ai/agent/integration/ConversationMemoryTests.java) |
 | Pausing a run for a human to approve a draft of the model, and resuming it with a typed answer, on an agent rebuilt after a restart or in an asynchronous run | [`HumanInTheLoopTests`](integration-tests/src/test/java/org/springframework/ai/agent/integration/HumanInTheLoopTests.java) |
 | The session id continuing the conversation, the run id keying the checkpoints, so a crashed run is re-attempted without repeating its steps | [`RunIdentityTests`](integration-tests/src/test/java/org/springframework/ai/agent/integration/RunIdentityTests.java) |
+| A run kept in its session by the `SessionCheckpointFeature`, and what that adds: a crashed run re-attempted with the session alone, a failed write that leaves only whole steps, a question that waits in the session, one run at a time, and a run seen and stopped by another instance | [`SessionRunTests`](integration-tests/src/test/java/org/springframework/ai/agent/integration/SessionRunTests.java) |
 
 ## Contributing
 

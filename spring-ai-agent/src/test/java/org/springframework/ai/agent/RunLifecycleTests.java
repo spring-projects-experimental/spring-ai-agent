@@ -273,6 +273,70 @@ class RunLifecycleTests {
 	}
 
 	@Test
+	void cancellationCallsCancellationCallbackInPlaceOfFailureOne() {
+		RecordingContext context = context(pipeline(new RecordingHook("a") {
+			@Override
+			public void onRunCancellation(RunException error, ExecutionContext context) {
+				RunLifecycleTests.this.log.add("a:onRunCancellation");
+			}
+		}, new RecordingHook("b")));
+
+		Throwable thrown = catchThrowable(() -> RunLifecycle.execute(context, "input", ctx -> {
+		}, ctx -> {
+			throw new RunCancellationException(new InterruptedException());
+		}));
+
+		assertThat(thrown).isInstanceOf(RunException.class).hasCauseInstanceOf(CancellationException.class);
+		// A hook that does not tell the two apart gets the failure callback
+		assertThat(this.log).filteredOn(entry -> entry.contains(":onRun"))
+			.containsExactly("a:onRunStart", "b:onRunStart", "a:onRunCancellation", "b:onRunFailure");
+	}
+
+	@Test
+	void failureDoesNotCallCancellationCallback() {
+		RecordingContext context = context(pipeline(new RecordingHook("a") {
+			@Override
+			public void onRunCancellation(RunException error, ExecutionContext context) {
+				RunLifecycleTests.this.log.add("a:onRunCancellation");
+			}
+		}));
+
+		catchThrowable(() -> RunLifecycle.execute(context, "input", ctx -> {
+		}, ctx -> {
+			throw new IllegalStateException("failed");
+		}));
+
+		assertThat(this.log).filteredOn(entry -> entry.contains(":onRun"))
+			.containsExactly("a:onRunStart", "a:onRunFailure");
+	}
+
+	@Test
+	void runCancelledWhileItsFailureHooksRunPublishesNoFailedEvent() {
+		RecordingContext context = context(pipeline(new RecordingHook("a") {
+			@Override
+			public void onRunFailure(RunException error, ExecutionContext context) {
+				super.onRunFailure(error, context);
+				// What AgentRun#cancel() does to the thread of the agent
+				Thread.currentThread().interrupt();
+			}
+		}));
+
+		Throwable thrown;
+		try {
+			thrown = catchThrowable(() -> RunLifecycle.execute(context, "input", ctx -> {
+			}, ctx -> {
+				throw new IllegalStateException("failed");
+			}));
+		}
+		finally {
+			Thread.interrupted();
+		}
+
+		assertThat(thrown).isInstanceOf(RunException.class).hasCauseInstanceOf(IllegalStateException.class);
+		assertThat(this.log).doesNotContain("RunFailedEvent");
+	}
+
+	@Test
 	void timeoutPublishesAFailedEvent() {
 		RecordingContext context = context(pipeline(new RecordingHook("a")));
 
@@ -411,6 +475,28 @@ class RunLifecycleTests {
 		// for it
 		assertThat(this.log).containsExactly("outer:onRunStart", "outer:onAgentStart", "outer:onAgentFailure",
 				"outer:onRunFailure");
+	}
+
+	@Test
+	void runWithoutInputIsMarkedAsResumptionBeforeRunHooksStart() {
+		List<Boolean> resumptionFlags = new ArrayList<>();
+		RunHook hook = new RunHook() {
+
+			@Override
+			public void onRunStart(ExecutionContext context) {
+				resumptionFlags.add(context.isResumption());
+			}
+
+		};
+
+		RunLifecycle.execute(context(pipeline(hook)), "input", ctx -> {
+		}, ctx -> "done");
+		Throwable thrown = catchThrowable(() -> RunLifecycle.execute(context(pipeline(hook)), null, ctx -> {
+			throw new IllegalStateException("nothing to resume");
+		}, ctx -> "done"));
+
+		assertThat(thrown).isInstanceOf(RunException.class).hasRootCauseMessage("nothing to resume");
+		assertThat(resumptionFlags).containsExactly(false, true);
 	}
 
 	@Test

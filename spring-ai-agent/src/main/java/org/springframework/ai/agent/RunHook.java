@@ -25,13 +25,14 @@ package org.springframework.ai.agent;
  * agent invocation.
  *
  * <p>
- * For normal completion, runtime failure, or interruption, each hook whose
+ * For normal completion, runtime failure, cancellation, or interruption, each hook whose
  * {@link #onRunStart} returned normally receives one terminal callback. Release resources
  * in all terminal callbacks and before throwing from {@code onRunStart}.
  *
  * <p>
  * Exceptions from start, completion, or interruption callbacks fail the run. Exceptions
- * from {@link #onRunFailure} are suppressed on the failure.
+ * from {@link #onRunFailure} and {@link #onRunCancellation} are suppressed on the
+ * failure.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard
@@ -70,6 +71,23 @@ public interface RunHook extends AgentHook {
 	 * @param context the root context of the run
 	 */
 	default void onRunFailure(RunException error, ExecutionContext context) {
+	}
+
+	/**
+	 * Called in place of {@link #onRunFailure} when a run is cancelled, with
+	 * {@link AgentRun#cancel()} or {@link AgentRun#close()}, before the exception is
+	 * thrown to the caller. No event is published for a cancelled run.
+	 * <p>
+	 * By default, calls {@link #onRunFailure}, for a hook that treats a cancellation like
+	 * any other failure. Override it to tell the two apart.
+	 * <p>
+	 * The thread may be interrupted, so blocking calls can fail unless the hook clears
+	 * the interrupt status and sets it again when it is done.
+	 * @param error the exception thrown to the caller
+	 * @param context the root context of the run
+	 */
+	default void onRunCancellation(RunException error, ExecutionContext context) {
+		onRunFailure(error, context);
 	}
 
 	/**
