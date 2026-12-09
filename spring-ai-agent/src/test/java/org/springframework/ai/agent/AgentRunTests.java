@@ -608,7 +608,8 @@ class AgentRunTests {
 			.containsExactly("RunStarted", "AgentStarted", "ModelCallStarted", "ToolCallComplete getWeather",
 					"ModelCallCompleted", "Message USER");
 		assertThat(modelCalls).hasValue(2);
-		assertThat(checkpoints).hasValue(1);
+		// The tool call request of the round, then the round
+		assertThat(checkpoints).hasValue(2);
 		// The interceptors see one aggregated response per model round
 		assertThat(interceptedResponses).hasSize(2);
 		assertThat(interceptedResponses.get(0).hasToolCalls()).isTrue();

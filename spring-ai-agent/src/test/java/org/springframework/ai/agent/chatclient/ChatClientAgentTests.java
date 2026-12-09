@@ -421,7 +421,30 @@ class ChatClientAgentTests {
 		assertThat(events).filteredOn(MessageEvent.class::isInstance)
 			.extracting(event -> ((MessageEvent) event).message())
 			.containsExactlyElementsOf(result.messages());
-		assertThat(events).filteredOn(TurnProgressedEvent.class::isInstance).hasSize(1);
+		// The tool call request of the round, then the round
+		assertThat(events).filteredOn(TurnProgressedEvent.class::isInstance).hasSize(2);
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "false", "true" })
+	void toolCallRequestIsPendingUntilItsRoundCompletes(boolean modelStreaming) throws Exception {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
+			.reply("Sunny in Paris");
+		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build();
+		List<String> progress = new CopyOnWriteArrayList<>();
+		Agent<String, String> agent = ChatClientAgent.builder(chatClient).hook((TurnHook) (step, context) -> {
+			AssistantMessage pendingRequest = context.getStorage()
+				.getOrNull(CheckpointAdvisor.PENDING_TOOL_CALL_REQUEST);
+			String pendingToolCalls = (pendingRequest != null) ? pendingRequest.getToolCalls().get(0).name() : "none";
+			progress.add(context.getConversation().getMessages().size() + " messages, pending: " + pendingToolCalls);
+		}).build();
+
+		AgentRunResult<String> result = (modelStreaming ? agent.run("Weather in Paris?").result()
+				: agent.result("Weather in Paris?"));
+
+		assertThat(result.output()).isEqualTo("Sunny in Paris");
+		// The request is kept apart from the conversation until its round is appended
+		assertThat(progress).containsExactly("1 messages, pending: getWeather", "3 messages, pending: none");
 	}
 
 	@ParameterizedTest
