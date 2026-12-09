@@ -465,6 +465,7 @@ They must be thread-safe, since they run concurrently within [parallel branches]
 - **Iteration budget**: the `GraphWalker.MAX_ITERATIONS` attribute bounds the node executions of an agent, subgraphs and subagents included, to 100 by default, high enough for long tool loops while stopping runaway cycles.
   A subagent can set its own budget, with its builder or, taking precedence, its propagation, but not raise the ones of the agents it runs in: a node execution counts against the budget of every agent it runs in, and executes only while each count is below its budget.
   The counts are restored on resume.
+  `GraphWalker.remainingIterations(context)` returns the number of node executions still allowed, and `ToolCallLoop.builder().wrapUp(instruction)` uses it to ask the model to answer when no other tool round fits.
 
 ## Asynchronous runs
 

@@ -219,6 +219,22 @@ public class GraphWalker<I, O> {
 		}
 	}
 
+	/**
+	 * Return the number of node executions still allowed from the given context: the
+	 * lowest number left by the {@link #MAX_ITERATIONS iteration budget} of the agents it
+	 * runs in. Within a node, the node itself is already counted.
+	 * @param context the context of a node, or of a graph walk
+	 * @return the number of node executions still allowed, never negative
+	 */
+	public static int remainingIterations(ExecutionContext context) {
+		int remaining = Integer.MAX_VALUE;
+		for (ExecutionContext current = context; current != null; current = current.getParent()) {
+			int count = current.getStorage().getOrDefault(ITERATION_KEY, 0);
+			remaining = Math.min(remaining, maxIterations(current) - count);
+		}
+		return Math.max(remaining, 0);
+	}
+
 	private static int maxIterations(ExecutionContext context) {
 		Integer attribute = context.getAttribute(MAX_ITERATIONS);
 		return (attribute != null) ? attribute : DEFAULT_MAX_ITERATIONS;
