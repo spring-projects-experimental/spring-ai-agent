@@ -202,7 +202,7 @@ class AgentLifecycleTests {
 					return ExecutionContext.nested(root(), pipeline, "inner", ExecutionContextPropagation.FORKED);
 				}, "Hi", context -> "done"));
 
-		assertThat(thrown).isInstanceOf(IllegalStateException.class).hasMessageContaining(runHook.toString());
+		assertThat(thrown).isInstanceOf(IllegalStateException.class).hasMessageContaining("Run hooks are only invoked");
 		assertThat(created).isEmpty();
 		assertThat(this.log).isEmpty();
 	}

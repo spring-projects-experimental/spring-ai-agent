@@ -21,6 +21,7 @@ import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
 
+import org.springframework.ai.agent.ExecutionPipeline.LifecycleHooks;
 import org.springframework.ai.agent.RunEvent.RunCompletedEvent;
 import org.springframework.ai.agent.RunEvent.RunFailedEvent;
 import org.springframework.ai.agent.RunEvent.RunInterruptedEvent;
@@ -37,8 +38,8 @@ import org.springframework.ai.agent.RunEvent.RunStartedEvent;
  * <p>
  * Runtime failures are wrapped in {@link RunException}, reported to failure hooks, and
  * published as {@link RunFailedEvent}. Agent interruptions are reported to interruption
- * hooks and published as {@link RunInterruptedEvent}. An interruption thrown by
- * initialization or a hook is treated as a failure.
+ * hooks and published as {@link RunInterruptedEvent}. An interruption thrown by a hook is
+ * treated as a failure.
  *
  * <p>
  * Cancellation does not publish a failure event. A failure publishing a terminal event
@@ -60,7 +61,9 @@ public final class RunLifecycle {
 	 * Execute a top-level run or resumption on its root context.
 	 * @param context the root context of the run
 	 * @param input the agent input, or {@code null} when resuming
-	 * @param initialize context initialization after {@link RunHook#onRunStart}
+	 * @param initialize context initialization after {@link RunHook#onRunStart}, which
+	 * must not throw {@link InteractionRequiredException}, or it would be treated as an
+	 * interruption of the run rather than as a failure
 	 * @param body the agent execution
 	 * @return the result of the run
 	 * @throws RunException if the run fails
@@ -69,64 +72,46 @@ public final class RunLifecycle {
 	public static <O> AgentRunResult<O> execute(ExecutionContext context, @Nullable Object input,
 			Consumer<ExecutionContext> initialize, Function<ExecutionContext, O> body) {
 		ExecutionPipeline pipeline = context.getPipeline();
-		LifecycleHooks<RunHook> hooks = new LifecycleHooks<>(pipeline, RunHook.class);
-		try {
-			hooks.start(hook -> hook.onRunStart(context));
-			initialize.accept(context);
-			pipeline.publish(new RunStartedEvent(context.getPath(), context.getRunId()));
-		}
-		catch (RuntimeException ex) {
-			throw fail(context, hooks, ex, null);
-		}
+		LifecycleHooks<RunHook, O> hooks = LifecycleHooks.<RunHook, O>builder(RunHook.class)
+			.onStart(hook -> hook.onRunStart(context))
+			.onEnd((output, hook) -> hook.onRunCompletion(output, context))
+			.onInterrupt((ex, hook) -> hook.onRunInterruption(ex, context))
+			.onFail((error, hook) -> hook.onRunFailure((RunException) error, context))
+			.mapError(ex -> toRunException(context, ex))
+			.build();
 		O output;
 		try {
-			output = AgentLifecycle.invoke(context, input, body);
+			output = pipeline.withLifecycleHooks(hooks, () -> {
+				initialize.accept(context);
+				pipeline.publish(new RunStartedEvent(context.getPath(), context.getRunId()));
+				return AgentLifecycle.invoke(context, input, body);
+			});
 		}
 		catch (InteractionRequiredException ex) {
-			throw interrupt(context, hooks, ex);
+			pipeline.publish(new RunInterruptedEvent(ex));
+			throw ex;
 		}
 		catch (RuntimeException ex) {
-			throw fail(context, hooks, ex, null);
-		}
-		try {
-			hooks.end(hook -> hook.onRunCompletion(output, context));
-		}
-		catch (RuntimeException ex) {
-			throw fail(context, hooks, ex, null);
+			if (!AgentRun.isCancellation(ex)) {
+				// Otherwise the consumer is gone, and publishing would fail again
+				pipeline.publish(new RunFailedEvent(context.getPath(), (RunException) ex));
+			}
+			throw ex;
 		}
 		AgentRunResult<O> result = AgentRunResult.of(context, output);
 		pipeline.publish(new RunCompletedEvent(context.getPath(), context.getRunId(), result));
 		return result;
 	}
 
-	private static RuntimeException interrupt(ExecutionContext context, LifecycleHooks<RunHook> hooks,
-			InteractionRequiredException interruption) {
-		try {
-			hooks.end(hook -> hook.onRunInterruption(interruption, context));
+	/**
+	 * A RunException of another run, like a separate run invoked by a tool, is wrapped,
+	 * so that the exception thrown identifies this run.
+	 */
+	private static RunException toRunException(ExecutionContext context, RuntimeException ex) {
+		if (ex instanceof RunException runException && runException.getRunId().equals(context.getRunId())) {
+			return runException;
 		}
-		catch (RuntimeException ex) {
-			return fail(context, hooks, ex, interruption);
-		}
-		context.getPipeline().publish(new RunInterruptedEvent(interruption));
-		return interruption;
-	}
-
-	private static RunException fail(ExecutionContext context, LifecycleHooks<RunHook> hooks, RuntimeException ex,
-			@Nullable Throwable suppressed) {
-		// A RunException of another run, like a separate run invoked by a tool, is
-		// wrapped, so that the exception thrown identifies this run
-		boolean ofThisRun = (ex instanceof RunException runException
-				&& runException.getRunId().equals(context.getRunId()));
-		RunException error = (ofThisRun ? (RunException) ex : new RunException(context.getRunId(), ex));
-		if (suppressed != null) {
-			error.addSuppressed(suppressed);
-		}
-		hooks.fail(hook -> hook.onRunFailure(error, context), error);
-		if (!AgentRun.isCancellation(ex)) {
-			// Otherwise the consumer is gone, and publishing would fail again
-			context.getPipeline().publish(new RunFailedEvent(context.getPath(), error));
-		}
-		return error;
+		return new RunException(context.getRunId(), ex);
 	}
 
 }

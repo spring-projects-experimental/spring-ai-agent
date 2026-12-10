@@ -1074,7 +1074,9 @@ class CheckpointFeatureTests {
 
 		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(7)).actual();
 
-		assertThat(e).cause().isInstanceOf(IllegalStateException.class).hasMessageContaining("CheckpointFeature");
+		assertThat(e).cause()
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("Run hooks are only invoked");
 
 		assertThat(expensiveRuns).hasValue(0);
 		assertThat(checkpointStore.getLatestSnapshot(e.getRunId())).isNull();

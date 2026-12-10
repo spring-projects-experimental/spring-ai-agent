@@ -16,9 +16,7 @@
 
 package org.springframework.ai.agent;
 
-import java.util.List;
 import java.util.Objects;
-import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
@@ -28,6 +26,7 @@ import org.springframework.ai.agent.AgentLifecycleEvent.AgentFailedEvent;
 import org.springframework.ai.agent.AgentLifecycleEvent.AgentInterruptedEvent;
 import org.springframework.ai.agent.AgentLifecycleEvent.AgentResumedEvent;
 import org.springframework.ai.agent.AgentLifecycleEvent.AgentStartedEvent;
+import org.springframework.ai.agent.ExecutionPipeline.LifecycleHooks;
 import org.springframework.util.Assert;
 
 /**
@@ -72,32 +71,33 @@ public final class AgentLifecycle {
 	 */
 	public static <O> O invoke(ExecutionContext context, @Nullable Object input, Function<ExecutionContext, O> body) {
 		ExecutionPipeline pipeline = context.getPipeline();
-		LifecycleHooks<AgentLifecycleHook> hooks = new LifecycleHooks<>(pipeline, AgentLifecycleHook.class);
 		// Before the hooks, which could restore it
 		boolean resuming = context.hasResumeState();
-		try {
-			hooks.start(noInterruption(context, hook -> hook.onAgentStart(context)));
-			pipeline.publish(resuming ? new AgentResumedEvent(context.getPath())
-					: new AgentStartedEvent(context.getPath(), Objects.requireNonNull(input)));
-		}
-		catch (RuntimeException ex) {
-			throw fail(context, hooks, ex);
-		}
+		LifecycleHooks<AgentLifecycleHook, O> hooks = LifecycleHooks
+			.<AgentLifecycleHook, O>builder(AgentLifecycleHook.class)
+			.onStart(hook -> noInterruption(context, () -> hook.onAgentStart(context)))
+			.onEnd((output, hook) -> noInterruption(context, () -> hook.onAgentCompletion(output, context)))
+			.onInterrupt((ex, hook) -> noInterruption(context, () -> hook.onAgentInterruption(ex, context)))
+			.onFail((error, hook) -> hook.onAgentFailure(error, context))
+			.build();
 		O output;
 		try {
-			output = body.apply(context);
+			output = pipeline.withLifecycleHooks(hooks, () -> {
+				pipeline.publish(resuming ? new AgentResumedEvent(context.getPath())
+						: new AgentStartedEvent(context.getPath(), Objects.requireNonNull(input)));
+				return body.apply(context);
+			});
 		}
 		catch (InteractionRequiredException ex) {
-			throw interrupt(context, hooks, ex);
+			pipeline.publish(new AgentInterruptedEvent(context.getPath(), ex.getPayload()));
+			throw ex;
 		}
 		catch (RuntimeException ex) {
-			throw fail(context, hooks, ex);
-		}
-		try {
-			hooks.end(noInterruption(context, hook -> hook.onAgentCompletion(output, context)));
-		}
-		catch (RuntimeException ex) {
-			throw fail(context, hooks, ex);
+			if (!AgentRun.isCancellation(ex)) {
+				// Otherwise the consumer is gone, and publishing would fail again
+				pipeline.publish(new AgentFailedEvent(context.getPath(), ex));
+			}
+			throw ex;
 		}
 		pipeline.publish(new AgentCompletedEvent(context.getPath(), output));
 		return output;
@@ -127,8 +127,7 @@ public final class AgentLifecycle {
 			Function<ExecutionContext, O> body) {
 		// The own pipeline of the agent has no parent, so only its own run hooks are
 		// found: the context factory inherits the parent ones with a new pipeline
-		List<RunHook> runHooks = pipeline.hooks(RunHook.class);
-		Assert.state(runHooks.isEmpty(), () -> "Run hooks " + runHooks + " are only invoked for the top-level agent "
+		Assert.state(!pipeline.hasHooks(RunHook.class), "Run hooks are only invoked for the top-level agent "
 				+ "of a run: enable the features installing them on the top-level agent, not on a subagent");
 		return pipeline.withListeners(agentPipeline -> {
 			ExecutionContext context = contextFactory.apply(agentPipeline);
@@ -147,42 +146,16 @@ public final class AgentLifecycle {
 	}
 
 	/**
-	 * Wrap an {@link InteractionRequiredException} thrown by a hook in a
-	 * {@link RunException}, since a hook cannot interrupt the agent.
+	 * Run a hook callback, wrapping an {@link InteractionRequiredException} it throws in
+	 * a {@link RunException}, since a hook cannot interrupt the agent.
 	 */
-	private static Consumer<AgentLifecycleHook> noInterruption(ExecutionContext context,
-			Consumer<AgentLifecycleHook> callback) {
-		return hook -> {
-			try {
-				callback.accept(hook);
-			}
-			catch (InteractionRequiredException ex) {
-				throw new RunException(context.getRunId(), ex);
-			}
-		};
-	}
-
-	private static RuntimeException interrupt(ExecutionContext context, LifecycleHooks<AgentLifecycleHook> hooks,
-			InteractionRequiredException interruption) {
+	private static void noInterruption(ExecutionContext context, Runnable callback) {
 		try {
-			hooks.end(noInterruption(context, hook -> hook.onAgentInterruption(interruption, context)));
+			callback.run();
 		}
-		catch (RuntimeException ex) {
-			ex.addSuppressed(interruption);
-			return fail(context, hooks, ex);
+		catch (InteractionRequiredException ex) {
+			throw new RunException(context.getRunId(), ex);
 		}
-		context.getPipeline().publish(new AgentInterruptedEvent(context.getPath(), interruption.getPayload()));
-		return interruption;
-	}
-
-	private static RuntimeException fail(ExecutionContext context, LifecycleHooks<AgentLifecycleHook> hooks,
-			RuntimeException error) {
-		hooks.fail(hook -> hook.onAgentFailure(error, context), error);
-		if (!AgentRun.isCancellation(error)) {
-			// Otherwise the consumer is gone, and publishing would fail again
-			context.getPipeline().publish(new AgentFailedEvent(context.getPath(), error));
-		}
-		return error;
 	}
 
 }

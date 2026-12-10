@@ -17,7 +17,9 @@
 package org.springframework.ai.agent;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.Test;
@@ -63,6 +65,7 @@ import org.springframework.ai.graph.Node;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 /**
  * The interceptors of model, tool and node calls, the listeners, and the failure events.
@@ -534,8 +537,151 @@ class ExecutionPipelineTests {
 		featureThatInstallsNothing.install(builder);
 		ExecutionPipeline empty = builder.build();
 		assertThat(empty.intercept(ModelCallInterceptor.class, modelCall)).isSameAs(modelCall);
-		assertThat(empty.hooks(AgentHook.class)).isEmpty();
+		assertThat(empty.hasHooks(AgentHook.class)).isFalse();
 		empty.assertPublishable();
+	}
+
+	private static ExecutionPipeline.LifecycleHooks.Builder<StepHook, String> lifecycle() {
+		return ExecutionPipeline.LifecycleHooks.<StepHook, String>builder(StepHook.class)
+			.onStart(StepHook::start)
+			.onEnd((output, hook) -> hook.end(output))
+			.onInterrupt((ex, hook) -> hook.interrupt())
+			.onFail((error, hook) -> hook.fail(error));
+	}
+
+	@Test
+	void lifecycleHooksSurroundTheBodyInOrderParentFirst() {
+		List<String> log = new ArrayList<>();
+		ExecutionPipeline parent = ExecutionPipeline.builder().installHook(new StepHook("parent", log)).build();
+		ExecutionPipeline pipeline = ExecutionPipeline.builder()
+			.installHook(new StepHook("a", log))
+			.installHook(new StepHook("b", log))
+			.build()
+			.inheritingFrom(parent);
+
+		String output = pipeline.withLifecycleHooks(lifecycle().build(), () -> {
+			log.add("body");
+			return "out";
+		});
+
+		assertThat(output).isEqualTo("out");
+		assertThat(log).containsExactly("parent:start", "a:start", "b:start", "body", "parent:end:out", "a:end:out",
+				"b:end:out");
+		assertThat(pipeline.hasHooks(StepHook.class)).isTrue();
+	}
+
+	@Test
+	void lifecycleHooksFailOnlyTheHooksStartedWhenAStartCallbackFails() {
+		List<String> log = new ArrayList<>();
+		IllegalStateException failure = new IllegalStateException("start");
+		ExecutionPipeline pipeline = ExecutionPipeline.builder()
+			.installHook(new StepHook("a", log))
+			.installHook(new StepHook("b", log).failingOn("start", failure))
+			.installHook(new StepHook("c", log))
+			.build();
+
+		Throwable thrown = catchThrowable(() -> pipeline.withLifecycleHooks(lifecycle().build(), () -> "out"));
+
+		assertThat(thrown).isSameAs(failure);
+		assertThat(log).containsExactly("a:start", "b:start", "a:fail:start");
+	}
+
+	@Test
+	void lifecycleHooksFailAllStartedHooksWhenTheBodyFailsAndSuppressHookFailures() {
+		List<String> log = new ArrayList<>();
+		IllegalStateException failure = new IllegalStateException("body");
+		IllegalArgumentException hookFailure = new IllegalArgumentException("fail callback");
+		ExecutionPipeline pipeline = ExecutionPipeline.builder()
+			.installHook(new StepHook("a", log))
+			.installHook(new StepHook("b", log).failingOn("fail", hookFailure))
+			.installHook(new StepHook("c", log))
+			.build();
+
+		Throwable thrown = catchThrowable(() -> pipeline.withLifecycleHooks(lifecycle().build(), () -> {
+			throw failure;
+		}));
+
+		assertThat(thrown).isSameAs(failure);
+		assertThat(failure.getSuppressed()).containsExactly(hookFailure);
+		assertThat(log).containsExactly("a:start", "b:start", "c:start", "a:fail:body", "b:fail:body", "c:fail:body");
+	}
+
+	@Test
+	void lifecycleHooksFailTheRemainingHooksWhenAnEndCallbackFails() {
+		List<String> log = new ArrayList<>();
+		IllegalStateException failure = new IllegalStateException("end");
+		ExecutionPipeline pipeline = ExecutionPipeline.builder()
+			.installHook(new StepHook("a", log))
+			.installHook(new StepHook("b", log).failingOn("end", failure))
+			.installHook(new StepHook("c", log))
+			.build();
+
+		Throwable thrown = catchThrowable(() -> pipeline.withLifecycleHooks(lifecycle().build(), () -> "out"));
+
+		assertThat(thrown).isSameAs(failure);
+		// The hook whose terminal callback failed is not given another one
+		assertThat(log).containsExactly("a:start", "b:start", "c:start", "a:end:out", "b:end:out", "c:fail:end");
+	}
+
+	@Test
+	void lifecycleHooksPropagateAnInterruptionUnchanged() {
+		List<String> log = new ArrayList<>();
+		InteractionRequiredException interruption = new InteractionRequiredException("question",
+				RunIdentification.random(), "");
+		ExecutionPipeline pipeline = ExecutionPipeline.builder()
+			.installHook(new StepHook("a", log))
+			.installHook(new StepHook("b", log))
+			.build();
+
+		Throwable thrown = catchThrowable(() -> pipeline.withLifecycleHooks(lifecycle().build(), () -> {
+			throw interruption;
+		}));
+
+		assertThat(thrown).isSameAs(interruption);
+		assertThat(interruption.getSuppressed()).isEmpty();
+		assertThat(log).containsExactly("a:start", "b:start", "a:interrupt", "b:interrupt");
+	}
+
+	@Test
+	void lifecycleHooksFailTheRemainingHooksWhenAnInterruptCallbackFails() {
+		List<String> log = new ArrayList<>();
+		InteractionRequiredException interruption = new InteractionRequiredException("question",
+				RunIdentification.random(), "");
+		IllegalStateException failure = new IllegalStateException("interrupt");
+		ExecutionPipeline pipeline = ExecutionPipeline.builder()
+			.installHook(new StepHook("a", log).failingOn("interrupt", failure))
+			.installHook(new StepHook("b", log))
+			.build();
+
+		Throwable thrown = catchThrowable(() -> pipeline.withLifecycleHooks(lifecycle().build(), () -> {
+			throw interruption;
+		}));
+
+		assertThat(thrown).isSameAs(failure);
+		assertThat(failure.getSuppressed()).containsExactly(interruption);
+		assertThat(log).containsExactly("a:start", "b:start", "a:interrupt", "b:fail:interrupt");
+	}
+
+	@Test
+	void lifecycleHooksGiveTheMappedErrorToHooksAndPropagateIt() {
+		List<String> log = new ArrayList<>();
+		IllegalStateException failure = new IllegalStateException("body");
+		ExecutionPipeline pipeline = ExecutionPipeline.builder().installHook(new StepHook("a", log)).build();
+
+		Throwable thrown = catchThrowable(() -> pipeline.withLifecycleHooks(
+				lifecycle().mapError(ex -> new UnsupportedOperationException("mapped", ex)).build(), () -> {
+					throw failure;
+				}));
+
+		assertThat(thrown).isInstanceOf(UnsupportedOperationException.class).hasCause(failure);
+		assertThat(log).containsExactly("a:start", "a:fail:mapped");
+	}
+
+	@Test
+	void lifecycleHooksBuilderRequiresAllCallbacksButTheErrorMapper() {
+		assertThatIllegalArgumentException().isThrownBy(
+				() -> ExecutionPipeline.LifecycleHooks.<StepHook, String>builder(StepHook.class).onStart(hook -> {
+				}).build());
 	}
 
 	@Test
@@ -885,6 +1031,50 @@ class ExecutionPipelineTests {
 				}
 
 			});
+		}
+
+	}
+
+	private static final class StepHook implements AgentHook {
+
+		private final String name;
+
+		private final List<String> log;
+
+		private final Map<String, RuntimeException> failures = new HashMap<>();
+
+		StepHook(String name, List<String> log) {
+			this.name = name;
+			this.log = log;
+		}
+
+		StepHook failingOn(String step, RuntimeException failure) {
+			this.failures.put(step, failure);
+			return this;
+		}
+
+		void start() {
+			record("start", "start");
+		}
+
+		void end(String output) {
+			record("end:" + output, "end");
+		}
+
+		void interrupt() {
+			record("interrupt", "interrupt");
+		}
+
+		void fail(RuntimeException error) {
+			record("fail:" + error.getMessage(), "fail");
+		}
+
+		private void record(String entry, String step) {
+			this.log.add(this.name + ":" + entry);
+			RuntimeException failure = this.failures.get(step);
+			if (failure != null) {
+				throw failure;
+			}
 		}
 
 	}

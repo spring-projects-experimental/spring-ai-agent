@@ -16,11 +16,16 @@
 
 package org.springframework.ai.agent;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.CancellationException;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import io.spring.streamsource.Sink;
 import org.jspecify.annotations.Nullable;
@@ -141,11 +146,101 @@ public final class ExecutionPipeline {
 	}
 
 	/**
+	 * Execute the body surrounded by the hooks of the given type, with try/catch/finally
+	 * semantics: start callbacks before the body, then, on each hook that started,
+	 * exactly one of the end, interrupt or fail callbacks of the given
+	 * {@link LifecycleHooks}.
+	 * <p>
+	 * An {@link InteractionRequiredException} thrown by the body is an interruption,
+	 * propagated unchanged, so the body must not throw it for anything else, like the
+	 * initialization of the operation. One thrown by a start callback is a failure.
+	 * @param lifecycle what to invoke on each hook of its type, and when
+	 * @param body the operation, returning its output
+	 * @return the output of the body
+	 * @throws InteractionRequiredException if the body was interrupted
+	 */
+	<H extends AgentHook, O> O withLifecycleHooks(LifecycleHooks<H, O> lifecycle, Supplier<O> body) {
+		Deque<H> started = new ArrayDeque<>();
+		O output;
+		try {
+			for (H hook : hooks(lifecycle.type())) {
+				lifecycle.start().accept(hook);
+				started.add(hook);
+			}
+		}
+		catch (RuntimeException ex) {
+			throw fail(started, lifecycle, lifecycle.errorMapper().apply(ex));
+		}
+		try {
+			output = body.get();
+		}
+		catch (InteractionRequiredException interruption) {
+			throw interrupt(started, lifecycle, interruption);
+		}
+		catch (RuntimeException ex) {
+			throw fail(started, lifecycle, lifecycle.errorMapper().apply(ex));
+		}
+		try {
+			while (!started.isEmpty()) {
+				lifecycle.end().accept(output, started.poll());
+			}
+		}
+		catch (RuntimeException ex) {
+			throw fail(started, lifecycle, lifecycle.errorMapper().apply(ex));
+		}
+		return output;
+	}
+
+	private static <H extends AgentHook, O> RuntimeException interrupt(Deque<H> started, LifecycleHooks<H, O> lifecycle,
+			InteractionRequiredException interruption) {
+		try {
+			while (!started.isEmpty()) {
+				lifecycle.interrupt().accept(interruption, started.poll());
+			}
+		}
+		catch (RuntimeException ex) {
+			RuntimeException error = lifecycle.errorMapper().apply(ex);
+			if (error != interruption) {
+				error.addSuppressed(interruption);
+			}
+			return fail(started, lifecycle, error);
+		}
+		return interruption;
+	}
+
+	/**
+	 * Invoke the fail callback on the hooks that are still started, adding the exceptions
+	 * they throw as suppressed to the error, which is returned.
+	 */
+	private static <H extends AgentHook, O> RuntimeException fail(Deque<H> started, LifecycleHooks<H, O> lifecycle,
+			RuntimeException error) {
+		while (!started.isEmpty()) {
+			try {
+				lifecycle.fail().accept(error, started.poll());
+			}
+			catch (RuntimeException ex) {
+				if (ex != error) {
+					error.addSuppressed(ex);
+				}
+			}
+		}
+		return error;
+	}
+
+	/**
+	 * Whether this pipeline, or its parent, has a hook of the given type.
+	 * @param type the hook interface
+	 */
+	boolean hasHooks(Class<? extends AgentHook> type) {
+		return !hooks(type).isEmpty();
+	}
+
+	/**
 	 * Return the hooks of the given type, the ones of the parent pipeline first, then the
 	 * ones of this pipeline, each in the order it was installed.
 	 * @param type the hook interface
 	 */
-	<H extends AgentHook> List<H> hooks(Class<H> type) {
+	private <H extends AgentHook> List<H> hooks(Class<H> type) {
 		List<H> result = (this.parent != null ? this.parent.hooks(type) : new ArrayList<>());
 		for (AgentHook hook : this.hooks) {
 			if (type.isInstance(hook)) {
@@ -248,6 +343,137 @@ public final class ExecutionPipeline {
 		if (this.publisher != null) {
 			this.publisher.publish(event);
 		}
+	}
+
+	/**
+	 * A set of hooks of one type, meant to cover try/catch/finally lifecycle semantics
+	 * around an operation: a start callback, followed by exactly one terminal callback,
+	 * either end, interrupt or fail, on each hook that was started.
+	 * <p>
+	 * Hooks are invoked with the ones of the parent pipeline first, then the ones of the
+	 * pipeline, each in the order it was installed. An exception thrown by the start
+	 * callback of a hook prevents the next ones from starting. An exception thrown by an
+	 * end or interrupt callback prevents the next ones from being invoked. In both cases,
+	 * the hooks that started and have not had a terminal callback yet are failed, and the
+	 * exception propagates. Exceptions thrown by fail callbacks are added as suppressed
+	 * to the error being propagated, so that every started hook is notified exactly once.
+	 *
+	 * @param <H> the hook interface
+	 * @param <O> the output of the operation
+	 * @param type the hook interface, selecting the hooks of the pipeline to invoke
+	 * @param start invoked on each hook before the operation
+	 * @param end invoked on each started hook with the output of a completed operation
+	 * @param interrupt invoked on each started hook when the operation is interrupted by
+	 * an {@link InteractionRequiredException}, which is then propagated unchanged
+	 * @param fail invoked on each started hook with the error of a failed operation
+	 * @param errorMapper maps any failure of the operation or of a callback before it is
+	 * given to the fail callbacks and propagated
+	 */
+	record LifecycleHooks<H extends AgentHook, O>(Class<H> type, Consumer<H> start, BiConsumer<O, H> end,
+			BiConsumer<InteractionRequiredException, H> interrupt, BiConsumer<RuntimeException, H> fail,
+			UnaryOperator<RuntimeException> errorMapper) {
+
+		/**
+		 * Create a builder.
+		 * @param type the hook interface, selecting the hooks of the pipeline to invoke
+		 */
+		static <H extends AgentHook, O> Builder<H, O> builder(Class<H> type) {
+			return new Builder<>(type);
+		}
+
+		/**
+		 * Builder for {@link LifecycleHooks}, whose callbacks are all required but the
+		 * error mapper.
+		 */
+		static final class Builder<H extends AgentHook, O> {
+
+			private final Class<H> type;
+
+			private @Nullable Consumer<H> start;
+
+			private @Nullable BiConsumer<O, H> end;
+
+			private @Nullable BiConsumer<InteractionRequiredException, H> interrupt;
+
+			private @Nullable BiConsumer<RuntimeException, H> fail;
+
+			private UnaryOperator<RuntimeException> errorMapper = UnaryOperator.identity();
+
+			private Builder(Class<H> type) {
+				this.type = type;
+			}
+
+			/**
+			 * Set the callback invoked on each hook, in order, before the operation.
+			 * @param start the callback, whose exception stops the next hooks from
+			 * starting
+			 */
+			Builder<H, O> onStart(Consumer<H> start) {
+				this.start = start;
+				return this;
+			}
+
+			/**
+			 * Set the callback invoked on each started hook once the operation completed.
+			 * @param end the callback, given the output of the operation and the hook,
+			 * whose exception stops the next hooks from ending and fails them
+			 */
+			Builder<H, O> onEnd(BiConsumer<O, H> end) {
+				this.end = end;
+				return this;
+			}
+
+			/**
+			 * Set the callback invoked on each started hook when the operation required
+			 * an interaction, instead of the end callback. The interruption is not a
+			 * failure: it is propagated unchanged, unless this callback throws.
+			 * @param interrupt the callback, given the interruption and the hook, with
+			 * the same exception semantics as the end callback
+			 */
+			Builder<H, O> onInterrupt(BiConsumer<InteractionRequiredException, H> interrupt) {
+				this.interrupt = interrupt;
+				return this;
+			}
+
+			/**
+			 * Set the callback invoked on each started hook that has not had a terminal
+			 * callback yet when the operation or another callback failed.
+			 * @param fail the callback, given the mapped error and the hook, whose
+			 * exceptions are added as suppressed to that error rather than propagated
+			 */
+			Builder<H, O> onFail(BiConsumer<RuntimeException, H> fail) {
+				this.fail = fail;
+				return this;
+			}
+
+			/**
+			 * Set how a failure is transformed before being given to the fail callbacks
+			 * and propagated, for example to wrap it with the identity of the run.
+			 * Defaults to the identity. Not applied to an interruption.
+			 * @param errorMapper the mapping, which should return its argument if it is
+			 * already suitable
+			 */
+			Builder<H, O> mapError(UnaryOperator<RuntimeException> errorMapper) {
+				this.errorMapper = errorMapper;
+				return this;
+			}
+
+			/**
+			 * Create the hooks.
+			 * @throws IllegalArgumentException if a callback other than the error mapper
+			 * is missing
+			 */
+			LifecycleHooks<H, O> build() {
+				Assert.notNull(this.start, "onStart must be set");
+				Assert.notNull(this.end, "onEnd must be set");
+				Assert.notNull(this.interrupt, "onInterrupt must be set");
+				Assert.notNull(this.fail, "onFail must be set");
+				return new LifecycleHooks<>(this.type, this.start, this.end, this.interrupt, this.fail,
+						this.errorMapper);
+			}
+
+		}
+
 	}
 
 	/**
