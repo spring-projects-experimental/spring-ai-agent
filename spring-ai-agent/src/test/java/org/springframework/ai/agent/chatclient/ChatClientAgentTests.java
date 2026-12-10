@@ -284,6 +284,32 @@ class ChatClientAgentTests {
 	}
 
 	@Test
+	void inputTypeWithInputMapper() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Sunny in Paris");
+		Agent<Trip, String> agent = ChatClientAgent.builder(ChatClient.create(chatModel))
+			.inputType(Trip.class, trip -> "Weather in " + trip.city() + "?")
+			.build();
+
+		assertThat(agent.result(new Trip("Paris")).output()).isEqualTo("Sunny in Paris");
+		assertThat(chatModel.lastPrompt().getUserMessage().getText()).isEqualTo("Weather in Paris?");
+		assertThat(agent.getInputType().getType()).isEqualTo(Trip.class);
+	}
+
+	@Test
+	void inputTypeSerializedAsJsonByDefault() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("{\"city\":\"Paris\",\"sunny\":true}");
+		Agent<Trip, Forecast> agent = ChatClientAgent.builder(ChatClient.create(chatModel))
+			.inputType(Trip.class)
+			.outputType(Forecast.class)
+			.build();
+
+		assertThat(agent.result(new Trip("Paris")).output()).isEqualTo(new Forecast("Paris", true));
+		assertThat(chatModel.lastPrompt().getUserMessage().getText()).startsWith("{\"city\":\"Paris\"}");
+		assertThat(agent.getInputType().getType()).isEqualTo(Trip.class);
+		assertThat(agent.getOutputType().getType()).isEqualTo(Forecast.class);
+	}
+
+	@Test
 	void structuredOutputWithPromptInput() {
 		ScriptedChatModel chatModel = new ScriptedChatModel().reply("{\"city\":\"Paris\",\"sunny\":true}");
 		Agent<Prompt, Forecast> agent = ChatClientAgent.builder(ChatClient.create(chatModel))
@@ -461,6 +487,9 @@ class ChatClientAgentTests {
 
 	private static List<String> texts(List<Message> messages) {
 		return messages.stream().map(Message::getText).toList();
+	}
+
+	record Trip(String city) {
 	}
 
 	record Forecast(String city, boolean sunny) {

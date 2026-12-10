@@ -28,6 +28,7 @@ import java.util.function.Function;
 import io.spring.streamsource.Source;
 import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Flux;
+import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.AbstractAgent;
 import org.springframework.ai.agent.AbstractAgentBuilder;
@@ -135,6 +136,7 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 
 	/**
 	 * Create a builder with {@code String} input and output.
+	 * @see Builder#inputType(Class, Function)
 	 * @see Builder#outputType(Class)
 	 * @see Builder#promptInput()
 	 */
@@ -279,6 +281,32 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 		public <O2> Builder<I, O2> outputType(Class<O2> outputType) {
 			Assert.notNull(outputType, "outputType must not be null");
 			return new Builder<>(this, this.inputType, this.toPrompt, outputType);
+		}
+
+		/**
+		 * Return a new builder taking an input of the given type, preserving the other
+		 * settings, a {@code String} being sent as is, and any other input serialized as
+		 * JSON, the instructions of the client describing what to do with it.
+		 * @see #inputType(Class, Function)
+		 */
+		public <I2> Builder<I2, O> inputType(Class<I2> inputType) {
+			return inputType(inputType,
+					input -> (input instanceof String text ? text : JsonMapper.shared().writeValueAsString(input)));
+		}
+
+		/**
+		 * Return a new builder taking an input of the given type, preserving the other
+		 * settings, the user message being the text created by {@code inputMapper} from
+		 * the input.
+		 * @param inputType the input type of the agent
+		 * @param inputMapper the function creating the text of the user message from the
+		 * input
+		 */
+		public <I2> Builder<I2, O> inputType(Class<I2> inputType, Function<I2, String> inputMapper) {
+			Assert.notNull(inputType, "inputType must not be null");
+			Assert.notNull(inputMapper, "inputMapper must not be null");
+			return new Builder<>(this, inputType, input -> Prompt.builder().content(inputMapper.apply(input)).build(),
+					this.outputType);
 		}
 
 		/**

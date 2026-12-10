@@ -17,8 +17,11 @@
 package org.springframework.ai.agent.tools;
 
 import org.jspecify.annotations.Nullable;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JavaType;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.AgentRunResult;
@@ -27,6 +30,7 @@ import org.springframework.ai.agent.ExecutionContextPropagation;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.tool.execution.ToolExecutionException;
 import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 import org.springframework.util.Assert;
 
@@ -41,6 +45,12 @@ import org.springframework.util.Assert;
  */
 public final class AgentTools {
 
+	/**
+	 * The name of the property of the tool arguments holding the agent input, when its
+	 * type does not map to a JSON object.
+	 */
+	public static final String INPUT_PROPERTY = "input";
+
 	private AgentTools() {
 	}
 
@@ -49,6 +59,10 @@ public final class AgentTools {
 	 * <p>
 	 * The input schema is derived from the {@link Agent#getInputType() agent input type}.
 	 * Arguments are deserialized to that type, and the output is serialized as JSON.
+	 * Since models only accept tools taking a JSON object, an input type that does not
+	 * map to one, like {@code String}, is the {@value #INPUT_PROPERTY} property of the
+	 * arguments. Invalid arguments throw a {@link ToolExecutionException}, reported to
+	 * the model as the result of the tool.
 	 * <p>
 	 * If the tool context contains an {@link ExecutionContext}, invoke the agent with
 	 * {@link ExecutionContextPropagation#ISOLATED isolated} propagation under the tool
@@ -70,6 +84,11 @@ public final class AgentTools {
 
 		private final JavaType inputType;
 
+		/**
+		 * Whether the input is the {@link #INPUT_PROPERTY} property of the arguments.
+		 */
+		private final boolean wrappedInput;
+
 		private final ToolDefinition toolDefinition;
 
 		AgentToolCallback(Agent<I, O> agent) {
@@ -78,11 +97,32 @@ public final class AgentTools {
 			Assert.hasText(agent.getDescription(), "agent must have a description to be exposed as a tool");
 			this.agent = agent;
 			this.inputType = jsonMapper.constructType(agent.getInputType().getType());
+			ObjectNode schema = (ObjectNode) jsonMapper
+				.readTree(JsonSchemaGenerator.generateForType(agent.getInputType().getType()));
+			JsonNode schemaType = schema.get("type");
+			this.wrappedInput = (schemaType == null || !"object".equals(schemaType.asString()));
 			this.toolDefinition = ToolDefinition.builder()
 				.name(agent.getName())
 				.description(agent.getDescription())
-				.inputSchema(JsonSchemaGenerator.generateForType(agent.getInputType().getType()))
+				.inputSchema(this.wrappedInput ? wrap(schema).toString() : schema.toString())
 				.build();
+		}
+
+		/**
+		 * Wrap the schema of the input in the schema of an object holding it as its
+		 * {@link #INPUT_PROPERTY} property.
+		 */
+		private static ObjectNode wrap(ObjectNode inputSchema) {
+			ObjectNode schema = jsonMapper.createObjectNode();
+			JsonNode schemaVersion = inputSchema.remove("$schema");
+			if (schemaVersion != null) {
+				schema.set("$schema", schemaVersion);
+			}
+			schema.put("type", "object");
+			schema.putObject("properties").set(INPUT_PROPERTY, inputSchema);
+			schema.putArray("required").add(INPUT_PROPERTY);
+			schema.put("additionalProperties", false);
+			return schema;
 		}
 
 		@Override
@@ -97,11 +137,30 @@ public final class AgentTools {
 
 		@Override
 		public String call(String toolInput, @Nullable ToolContext toolContext) {
-			I input = jsonMapper.readValue(toolInput, this.inputType);
+			I input = readInput(toolInput);
 			ExecutionContext context = (toolContext != null ? ExecutionContext.from(toolContext.getContext()) : null);
 			AgentRunResult<O> result = (context != null ? this.agent.nestedResult(input, context,
 					this.toolDefinition.name(), ExecutionContextPropagation.ISOLATED) : this.agent.result(input));
 			return jsonMapper.writeValueAsString(result.output());
+		}
+
+		/**
+		 * Read the input of the agent from the tool arguments.
+		 * @throws ToolExecutionException if the arguments are invalid, to report the
+		 * error to the model instead of failing its call
+		 */
+		private I readInput(String toolInput) {
+			try {
+				if (!this.wrappedInput) {
+					return jsonMapper.readValue(toolInput, this.inputType);
+				}
+				JsonNode input = jsonMapper.readTree(toolInput).get(INPUT_PROPERTY);
+				Assert.isTrue(input != null, () -> "The tool arguments must have an '" + INPUT_PROPERTY + "' property");
+				return jsonMapper.treeToValue(input, this.inputType);
+			}
+			catch (JacksonException | IllegalArgumentException ex) {
+				throw new ToolExecutionException(this.toolDefinition, ex);
+			}
 		}
 
 	}

@@ -22,6 +22,8 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.AgentEvent;
 import org.springframework.ai.agent.AgentLifecycleEvent;
@@ -34,8 +36,10 @@ import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.execution.ToolExecutionException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 /**
  * @author Sebastien Deleuze
@@ -67,6 +71,47 @@ class AgentToolsTests {
 		assertThat(translatorTool.call(INPUT, new ToolContext(Map.of(ExecutionContext.KEY, context))))
 			.isEqualTo("\"[French] HELLO\"");
 		assertThat(this.events).containsExactly("AgentStartedEvent@translator/", "AgentCompletedEvent@translator/");
+	}
+
+	@Test
+	void objectInputIsTheArguments() {
+		JsonNode schema = JsonMapper.shared().readTree(translatorTool().getToolDefinition().inputSchema());
+
+		assertThat(schema.get("type").asString()).isEqualTo("object");
+		assertThat(schema.get("properties").propertyNames()).containsExactlyInAnyOrder("text", "language");
+	}
+
+	@Test
+	void stringInputIsTheInputPropertyOfTheArguments() {
+		Node<String, String> upperCase = Node.builder("upperCase")
+			.inputType(String.class)
+			.outputType(String.class)
+			.action(text -> text.toUpperCase(Locale.ROOT))
+			.build();
+		Graph<String, String> graph = Graph.builder()
+			.inputType(String.class)
+			.outputType(String.class)
+			.build(g -> g.edge(g.start, upperCase).edge(upperCase, g.end));
+		ToolCallback tool = AgentTools.asToolCallback(
+				GraphAgent.builder(graph).name("upperCase").description("Converts text to upper case").build());
+
+		// Models only accept tools taking an object
+		JsonNode schema = JsonMapper.shared().readTree(tool.getToolDefinition().inputSchema());
+		assertThat(schema.get("type").asString()).isEqualTo("object");
+		assertThat(schema.get("properties").get(AgentTools.INPUT_PROPERTY).get("type").asString()).isEqualTo("string");
+		assertThat(schema.get("required").get(0).asString()).isEqualTo(AgentTools.INPUT_PROPERTY);
+		assertThat(tool.call("{\"input\":\"hello\"}")).isEqualTo("\"HELLO\"");
+		assertThatExceptionOfType(ToolExecutionException.class).isThrownBy(() -> tool.call("{\"text\":\"hello\"}"))
+			.withMessageContaining("'input'");
+	}
+
+	@Test
+	void invalidArgumentsAreReportedToTheModel() {
+		// A ToolExecutionException is converted to the result of the tool
+		assertThatExceptionOfType(ToolExecutionException.class)
+			.isThrownBy(() -> translatorTool().call("{\"text\":[\"hello\"]}"))
+			.satisfies(ex -> assertThat(ex.getToolDefinition().name()).isEqualTo("translator"));
+		assertThat(this.events).isEmpty();
 	}
 
 	private ToolCallback translatorTool() {

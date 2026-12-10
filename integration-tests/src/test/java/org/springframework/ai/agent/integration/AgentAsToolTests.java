@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.AttributeKey;
 import org.springframework.ai.agent.RunIdentification;
+import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.ModelGraphAgent;
 import org.springframework.ai.agent.graph.NodeEvent.NodeStartedEvent;
@@ -33,6 +34,7 @@ import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.graph.builtins.ToolCallLoop;
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.ai.agent.tools.AgentTools;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.graph.Graph;
@@ -117,6 +119,26 @@ class AgentAsToolTests {
 				"nodeSendToolResult");
 		ToolResponseMessage toolResponse = (ToolResponseMessage) chatModel.lastPrompt().getInstructions().get(2);
 		assertThat(toolResponse.getResponses().get(0).responseData()).contains("[French, for alice] HELLO");
+	}
+
+	@Test
+	void chatClientAgentAsToolOfAChatClient() {
+		// The subagent, with a String input, the argument of the tool
+		ScriptedChatModel weatherModel = new ScriptedChatModel().reply("Sunny in Seattle");
+		Agent<String, String> weatherAgent = ChatClientAgent.builder(ChatClient.create(weatherModel))
+			.name("weather")
+			.description("Answers weather questions")
+			.build();
+
+		// The parent client, whose model decides to call the weather agent
+		ScriptedChatModel chatModel = new ScriptedChatModel()
+			.replyWithToolCall("weather", "{\"input\":\"What is the weather in Seattle?\"}")
+			.reply("It is sunny in Seattle");
+		ChatClient client = ChatClient.builder(chatModel).defaultTools(AgentTools.asToolCallback(weatherAgent)).build();
+
+		assertThat(client.prompt().user("What is the weather in Seattle?").call().content())
+			.isEqualTo("It is sunny in Seattle");
+		assertThat(weatherModel.lastPrompt().getUserMessage().getText()).isEqualTo("What is the weather in Seattle?");
 	}
 
 	record TranslationRequest(String text, String language) {
