@@ -300,6 +300,15 @@ class ParallelExecutionTests {
 	}
 
 	@Test
+	void timeoutExceedingNanosecondRangeStillAllowsBranchesToComplete() {
+		List<Branch<String>> branches = List.of(new Branch<>("a", ctx -> "done"));
+
+		assertThat(ParallelExecution.execute(this.context, "longTimeout", branches,
+				SelectionPolicy.succeededWithin(Duration.ofMillis(Long.MAX_VALUE)), ExecutionContextPropagation.FORKED))
+			.containsExactly("done");
+	}
+
+	@Test
 	void zeroTimeoutDoesNotStartBranchesOrAcceptTheirOutputs() {
 		List<String> started = new CopyOnWriteArrayList<>();
 		List<Branch<String>> branches = new ArrayList<>();
