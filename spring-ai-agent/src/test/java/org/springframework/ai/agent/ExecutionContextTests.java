@@ -258,6 +258,22 @@ class ExecutionContextTests {
 	}
 
 	@Test
+	void primitiveAttributeKeysWorkWithBoxedValuesAndNestedOverrides() {
+		AttributeKey<Integer> limit = AttributeKey.of("limit", int.class);
+		assertThat(limit).isEqualTo(LIMIT);
+		ExecutionContext root = TestContexts.root();
+		root.setAttribute(limit, 10);
+
+		assertThat(root.requireAttribute(limit)).isEqualTo(10);
+		ExecutionContextPropagation propagation = ExecutionContextPropagation.builder()
+			.attributeValue(limit, 5)
+			.build();
+		ExecutionContext nested = TestContexts.nested(root, "nested", propagation);
+		assertThat(nested.requireAttribute(limit)).isEqualTo(5);
+		assertThat(root.requireAttribute(limit)).isEqualTo(10);
+	}
+
+	@Test
 	void attributeIsImmutableOnceSet() {
 		ExecutionContext context = TestContexts.root(new RunIdentification("s-1", "r-1"));
 		context.setAttribute(CLOCK, FIXED);

@@ -17,6 +17,7 @@
 package org.springframework.ai.agent;
 
 import org.springframework.util.Assert;
+import org.springframework.util.ClassUtils;
 
 /**
  * Typed key for a run-scoped {@link ExecutionContext#getAttribute(AttributeKey)
@@ -28,7 +29,8 @@ import org.springframework.util.Assert;
  * belongs in {@link ExecutionContext#getStorage() storage}.
  *
  * <p>
- * Keys are compared by name and type and are typically declared as constants.
+ * Keys are compared by name and type and are typically declared as constants. Primitive
+ * types are normalized to their wrapper classes to match the stored values.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard
@@ -41,9 +43,11 @@ import org.springframework.util.Assert;
  */
 public record AttributeKey<T>(String name, Class<T> type) {
 
+	@SuppressWarnings("unchecked")
 	public AttributeKey {
 		Assert.hasText(name, "name must not be empty");
 		Assert.notNull(type, "type must not be null");
+		type = (Class<T>) ClassUtils.resolvePrimitiveIfNecessary(type);
 	}
 
 	/**
