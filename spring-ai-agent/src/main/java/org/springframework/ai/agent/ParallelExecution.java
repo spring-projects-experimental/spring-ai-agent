@@ -186,7 +186,8 @@ public final class ParallelExecution {
 				if (Thread.interrupted()) {
 					throw new InterruptedException();
 				}
-				this.deadline = (this.timeout != null) ? System.nanoTime() + this.timeout.toNanos() : null;
+				this.deadline = (this.timeout != null) ? System.nanoTime() + TimeUnit.NANOSECONDS.convert(this.timeout)
+						: null;
 				List<@Nullable T> outputs = select(isTimedOut());
 				if (outputs != null) {
 					return outputs;
