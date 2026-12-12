@@ -102,6 +102,31 @@ class AgentRunTests {
 	private static final Log logger = LogFactory.getLog(AgentRunTests.class);
 
 	@Test
+	void cancellationCheckStopsAtRepeatedCause() {
+		// Fail fast on a second visit instead of leaving a thread looping on failure.
+		var first = new IllegalStateException() {
+			private boolean visited;
+
+			@Override
+			public synchronized Throwable getCause() {
+				assertThat(this.visited).isFalse();
+				this.visited = true;
+				return super.getCause();
+			}
+		};
+		first.initCause(new IllegalArgumentException(first));
+
+		assertThat(AgentRun.isCancellation(first)).isFalse();
+	}
+
+	@Test
+	void cancellationCheckStillFindsNestedInterruptions() {
+		var failure = new IllegalStateException(new IllegalArgumentException(new InterruptedException()));
+
+		assertThat(AgentRun.isCancellation(failure)).isTrue();
+	}
+
+	@Test
 	void withoutModelStreamingPublishesOnlyCompleteFrames() throws Exception {
 		Agent<String, String> agent = toolLoopAgent(new ScriptedChatModel().reply("Sunny in Paris"));
 

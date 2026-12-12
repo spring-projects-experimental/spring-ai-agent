@@ -18,6 +18,9 @@ package org.springframework.ai.agent;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -175,7 +178,8 @@ public final class AgentRun<O> implements AutoCloseable {
 		if (Thread.currentThread().isInterrupted()) {
 			return true;
 		}
-		for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+		Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+		for (Throwable cause = ex; cause != null && seen.add(cause); cause = cause.getCause()) {
 			if (cause instanceof InterruptedException || cause instanceof RunCancellationException) {
 				return true;
 			}
