@@ -20,10 +20,14 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.ExecutionPipeline;
 import org.springframework.ai.agent.Feature;
+import org.springframework.ai.agent.InteractionRequiredException;
+import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.agent.WeatherTools;
 import org.springframework.ai.agent.graph.ModelGraphAgent;
 import org.springframework.ai.agent.model.ModelEvent.ModelCallStartedEvent;
@@ -38,10 +42,14 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
+import org.springframework.ai.support.ToolCallbacks;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.core.ParameterizedTypeReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 /**
  * @author Eric Bottard
@@ -117,6 +125,32 @@ class ToolCallLoopTests {
 		assertThat(events).containsExactly("llm", "tool:getTemperature", "tool-failed:getTemperature", "llm");
 		var toolResponseMessage = (ToolResponseMessage) chatModel.lastPrompt().getInstructions().get(2);
 		assertThat(toolResponseMessage.getResponses().get(0).responseData()).contains("Unknown city: Atlantis");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "method", "function" })
+	void toolCallLoopIsInterruptedByATool(String kind) {
+		ScriptedChatModel chatModel = new ScriptedChatModel()
+			.replyWithToolCall("getTemperature", "{\"city\":\"Paris\"}")
+			.reply("20 degrees");
+		InteractionRequiredException interruption = new InteractionRequiredException("Celsius or Fahrenheit?",
+				RunIdentification.random(), "");
+		// Both kinds of tools wrap what they throw in a ToolExecutionException
+		ToolCallback[] tools = (kind.equals("method") ? ToolCallbacks.from(new InterruptingTools(interruption))
+				: new ToolCallback[] { FunctionToolCallback.<City, Temperature>builder("getTemperature", city -> {
+					throw interruption;
+				}).description("Get the temperature of a city").inputType(City.class).build() });
+		List<String> events = new CopyOnWriteArrayList<>();
+		Agent<String, String> agent = ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
+			.toolCallbacks(tools)
+			.enable(new Recorder(events))
+			.build();
+
+		assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("Temperature in Paris?"))
+			.isSameAs(interruption);
+		// The interruption is not sent to the model as the result of the tool call
+		assertThat(events).containsExactly("llm", "tool:getTemperature", "tool-failed:getTemperature");
 	}
 
 	@Test
@@ -266,6 +300,24 @@ class ToolCallLoopTests {
 	}
 
 	record Temperature(String city, int celsius) {
+	}
+
+	/**
+	 * A {@code @Tool} method interrupting the run.
+	 */
+	static class InterruptingTools {
+
+		private final InteractionRequiredException interruption;
+
+		InterruptingTools(InteractionRequiredException interruption) {
+			this.interruption = interruption;
+		}
+
+		@Tool(description = "Get the temperature of a city")
+		public Temperature getTemperature(String city) {
+			throw this.interruption;
+		}
+
 	}
 
 	/**

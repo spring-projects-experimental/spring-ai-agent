@@ -100,6 +100,7 @@ An `AgentLifecycleEvent` carries the path of the context of its agent, so its pa
 - `callStructured(..)` also sends format instructions, not stored either, and keeps the tools available: its `StructuredResponse<T>` holds the converted value, or the tool calls to execute.
 - `executeToolCalls(..)` returns the message of a `ToolExecutionException` caused by a `RuntimeException`, thrown by a failing `@Tool` method or function, as the result of the call, like a `ChatClient` does by default, so the model can recover.
   Other exceptions, like a tool name unknown to the agent, fail the call.
+  An `InteractionRequiredException` thrown by a tool is not sent to the model: it interrupts the run, see [Durability and human in the loop](#durability-and-human-in-the-loop).
 - The model is called through a `ModelAccessor`: `SimpleModelAccessor` wraps a `ChatModel`, and a custom one can switch models per call.
 
 ## Graphs
