@@ -19,7 +19,9 @@ package org.springframework.ai.agent.a2a.client;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -44,8 +46,13 @@ import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentInterface;
 import org.a2aproject.sdk.spec.Artifact;
+import org.a2aproject.sdk.spec.FilePart;
+import org.a2aproject.sdk.spec.FileWithBytes;
+import org.a2aproject.sdk.spec.FileWithUri;
 import org.a2aproject.sdk.spec.GetExtendedAgentCardParams;
 import org.a2aproject.sdk.spec.InternalError;
+import org.a2aproject.sdk.spec.Message;
+import org.a2aproject.sdk.spec.Message.Role;
 import org.a2aproject.sdk.spec.Part;
 import org.a2aproject.sdk.spec.StreamingEventKind;
 import org.a2aproject.sdk.spec.TaskState;
@@ -72,8 +79,11 @@ import org.springframework.ai.agent.a2a.test.transport.InProcessClientTransport;
 import org.springframework.ai.agent.a2a.test.transport.InProcessClientTransportConfig;
 import org.springframework.ai.agent.a2a.test.transport.InProcessClientTransportProvider;
 import org.springframework.ai.agent.checkpoint.CheckpointFeature;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.ai.chat.messages.part.MediaPart;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.util.MimeTypeUtils;
 import org.springframework.util.ReflectionUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -537,6 +547,67 @@ class A2ANativeRemoteAgentTests {
 			assertThat(taskCancelled.await(5, TimeUnit.SECONDS)).isTrue();
 		}
 
+	}
+
+	@ParameterizedTest(name = "serverStreaming={0}, clientStreaming={1}")
+	@MethodSource("streamingModes")
+	void filePartReplyBecomesMediaPart(boolean serverStreaming, boolean clientStreaming) throws Exception {
+		byte[] png = { 1, 2, 3 };
+		AgentExecutor executor = (context, emitter) -> emitter
+			.complete(emitter.newAgentMessage(List.<Part<?>>of(new TextPart("Here it is"),
+					new FilePart(new FileWithBytes("image/png", "sheep.png", png))), null));
+		A2ANativeRemoteAgent agent = agentFor(executor, serverStreaming);
+
+		AgentRunResult<List<Artifact>> result = agent
+			.run(List.of(new TextPart("Draw me a sheep")), RunIdentification.random(), clientStreaming)
+			.result();
+
+		AgentRunResultAssert.assertThat(result).hasMessagesSatisfying(msgs -> {
+			assertThat(msgs.get(1).getMessageType()).isEqualTo(MessageType.ASSISTANT);
+			assertThat(msgs.get(1).getText()).isEqualTo("Here it is");
+			assertThat(((AssistantMessage) msgs.get(1)).getParts()).hasSize(2);
+			assertThat(((AssistantMessage) msgs.get(1)).getParts().get(1)).isInstanceOfSatisfying(MediaPart.class,
+					mediaPart -> {
+						assertThat(mediaPart.media().getMimeType()).isEqualTo(MimeTypeUtils.IMAGE_PNG);
+						assertThat(mediaPart.media().getName()).isEqualTo("sheep.png");
+						assertThat(mediaPart.media().getDataAsByteArray()).isEqualTo(png);
+						assertThat(mediaPart.attributes()).isEmpty();
+					});
+		});
+	}
+
+	@Test
+	void filePartWithUriBecomesMediaPart() {
+		Message message = Message.builder()
+			.role(Role.ROLE_AGENT)
+			.parts(new FilePart(new FileWithUri("application/pdf", "report.pdf", "https://example.com/report.pdf")))
+			.build();
+
+		var converted = (AssistantMessage) A2ANativeRemoteAgent.toSpringAIMessage(message);
+
+		assertThat(converted.getParts()).hasSize(1);
+		assertThat(converted.getParts().get(0)).isInstanceOfSatisfying(MediaPart.class, mediaPart -> {
+			assertThat(mediaPart.media().getMimeType()).isEqualTo(MimeTypeUtils.parseMimeType("application/pdf"));
+			assertThat(mediaPart.media().getName()).isEqualTo("report.pdf");
+			assertThat(mediaPart.media().getData()).isEqualTo("https://example.com/report.pdf");
+		});
+	}
+
+	@Test
+	void filePartMetadataBecomesAttributes() {
+		String base64 = Base64.getEncoder().encodeToString(new byte[] { 1, 2, 3 });
+		Message message = Message.builder()
+			.role(Role.ROLE_AGENT)
+			.parts(new FilePart(new FileWithBytes("image/png", "sheep.png", base64),
+					Map.of("source", "camera", "width", 640)))
+			.build();
+
+		var converted = (AssistantMessage) A2ANativeRemoteAgent.toSpringAIMessage(message);
+
+		assertThat(converted.getParts().get(0)).isInstanceOfSatisfying(MediaPart.class, mediaPart -> {
+			assertThat(mediaPart.media().getDataAsByteArray()).isEqualTo(new byte[] { 1, 2, 3 });
+			assertThat(mediaPart.attributes()).containsExactly(Map.entry("source", "camera"));
+		});
 	}
 
 }

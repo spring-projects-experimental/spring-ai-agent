@@ -16,13 +16,20 @@
 
 package org.springframework.ai.agent.a2a.server;
 
+import java.net.URL;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.BiFunction;
 
 import org.a2aproject.sdk.spec.Artifact;
 import org.a2aproject.sdk.spec.DataPart;
+import org.a2aproject.sdk.spec.FileContent;
+import org.a2aproject.sdk.spec.FilePart;
+import org.a2aproject.sdk.spec.FileWithBytes;
+import org.a2aproject.sdk.spec.FileWithUri;
 import org.a2aproject.sdk.spec.Part;
 import org.a2aproject.sdk.spec.TextPart;
 import org.jspecify.annotations.Nullable;
@@ -31,6 +38,8 @@ import tools.jackson.databind.json.JsonMapper;
 import org.springframework.ai.agent.AbstractAgentBuilder;
 import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.ExecutionContext;
+import org.springframework.ai.chat.messages.part.MediaPart;
+import org.springframework.ai.content.Media;
 import org.springframework.core.ResolvableType;
 import org.springframework.util.Assert;
 
@@ -41,16 +50,17 @@ import org.springframework.util.Assert;
  * {@link TextPart} is converted to a {@code String} if it is the input type of the
  * delegate, and a single {@link DataPart} is converted to the input type of the delegate.
  * Without an explicit {@link #outputConverter(BiFunction) output converter}, a
- * {@code String} becomes an artifact with a single {@link TextPart}, a {@code List}
- * becomes one artifact per element and any other value becomes an artifact with a single
+ * {@code String} becomes an artifact with a single {@link TextPart}, a {@link MediaPart}
+ * or {@link Media} an artifact with a single {@link FilePart}, a {@code List} becomes one
+ * artifact per element and any other value becomes an artifact with a single
  * {@link DataPart}.
  * <p>
  * Without an explicit {@link #resumeValueConverter(BiFunction) resume value converter}, a
  * single {@link TextPart} is converted to a {@code String}, a single {@link DataPart} to
  * its data, and other parts are left as is. Without an explicit
  * {@link #interruptionPayloadConverter(BiFunction) interruption payload converter}, a
- * {@code String} becomes a {@link TextPart} and any other payload, except parts, a
- * {@link DataPart}.
+ * {@code String} becomes a {@link TextPart}, a {@link MediaPart} or {@link Media} a
+ * {@link FilePart} and any other payload, except parts, a {@link DataPart}.
  *
  * @param <I> the input type of the delegate
  * @param <O> the output type of the delegate
@@ -221,8 +231,43 @@ public class ConvertingAgentBuilder<I, O> extends AbstractAgentBuilder<Convertin
 		if (value instanceof CharSequence s) {
 			return new TextPart(s.toString());
 		}
+		if (value instanceof MediaPart mediaPart) {
+			return filePart(mediaPart.media(), mediaPart.attributes());
+		}
+		if (value instanceof Media media) {
+			return filePart(media, Map.of());
+		}
 		var jsonStructure = JSON_MAPPER.convertValue(value, Object.class);
 		return new DataPart(jsonStructure);
+	}
+
+	private static FilePart filePart(Media media, Map<String, String> attributes) {
+		String mimeType = media.getMimeType().toString();
+		String name = media.getName();
+		Object data = media.getData();
+		FileContent file;
+		if (data instanceof byte[] bytes) {
+			file = new FileWithBytes(mimeType, name, bytes);
+		}
+		else if (data instanceof URL url) {
+			file = new FileWithUri(mimeType, name, url.toString());
+		}
+		else if (data instanceof String string && isUri(string)) {
+			file = new FileWithUri(mimeType, name, string);
+		}
+		else if (data instanceof String base64) {
+			file = new FileWithBytes(mimeType, name, base64);
+		}
+		else {
+			throw new IllegalStateException("Unsupported media data: " + data.getClass().getName());
+		}
+		return new FilePart(file, new LinkedHashMap<>(attributes));
+	}
+
+	// Base64 data never contains a colon, so a scheme prefix marks a URI.
+	private static boolean isUri(String value) {
+		int colon = value.indexOf(':');
+		return colon > 0 && value.substring(0, colon).matches("[a-zA-Z][a-zA-Z0-9+.-]*");
 	}
 
 }

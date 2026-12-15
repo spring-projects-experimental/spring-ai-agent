@@ -16,11 +16,16 @@
 
 package org.springframework.ai.agent.a2a.server;
 
+import java.net.URI;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
 import org.a2aproject.sdk.spec.Artifact;
 import org.a2aproject.sdk.spec.DataPart;
+import org.a2aproject.sdk.spec.FilePart;
+import org.a2aproject.sdk.spec.FileWithBytes;
+import org.a2aproject.sdk.spec.FileWithUri;
 import org.a2aproject.sdk.spec.Part;
 import org.a2aproject.sdk.spec.TextPart;
 import org.junit.jupiter.api.Test;
@@ -38,9 +43,12 @@ import org.springframework.ai.agent.checkpoint.CheckpointFeature;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.serialization.SerializableStorage.Key;
+import org.springframework.ai.chat.messages.part.MediaPart;
+import org.springframework.ai.content.Media;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.util.MimeTypeUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -87,6 +95,78 @@ class ConvertingAgentTests {
 
 		assertThat(result).hasSize(1);
 		assertThat(result.get(0).parts()).containsExactly(new DataPart(Map.of("name", "Ann", "age", 42)));
+	}
+
+	@Test
+	void mediaPartOutputBecomesFilePart() {
+		byte[] png = { 1, 2, 3 };
+		MediaPart mediaPart = MediaPart
+			.of(Media.builder().mimeType(MimeTypeUtils.IMAGE_PNG).data(png).name("sheep.png").build())
+			.withAttributes(Map.of("source", "camera"));
+		Agent<String, MediaPart> delegate = agent(new ParameterizedTypeReference<>() {
+		}, new ParameterizedTypeReference<>() {
+		}, s -> mediaPart);
+
+		List<Artifact> result = ConvertingAgent.builder(delegate).build().result(parts(new TextPart("draw"))).output();
+
+		assertThat(result).hasSize(1);
+		assertThat(result.get(0).parts()).hasSize(1);
+		assertThat(result.get(0).parts().get(0)).isInstanceOfSatisfying(FilePart.class, filePart -> {
+			assertThat(filePart.metadata()).containsExactly(Map.entry("source", "camera"));
+			assertThat(filePart.file()).isInstanceOfSatisfying(FileWithBytes.class, file -> {
+				assertThat(file.mimeType()).isEqualTo("image/png");
+				assertThat(file.name()).isEqualTo("sheep.png");
+				assertThat(file.bytes()).isEqualTo(Base64.getEncoder().encodeToString(png));
+			});
+		});
+	}
+
+	@Test
+	void mediaOutputWithUriBecomesFilePartWithUri() {
+		Media media = Media.builder()
+			.mimeType(MimeTypeUtils.parseMimeType("application/pdf"))
+			.data(URI.create("https://example.com/report.pdf"))
+			.name("report.pdf")
+			.build();
+		Agent<String, Media> delegate = agent(new ParameterizedTypeReference<>() {
+		}, new ParameterizedTypeReference<>() {
+		}, s -> media);
+
+		List<Artifact> result = ConvertingAgent.builder(delegate)
+			.build()
+			.result(parts(new TextPart("report")))
+			.output();
+
+		assertThat(result).hasSize(1);
+		assertThat(result.get(0).parts()).hasSize(1);
+		assertThat(result.get(0).parts().get(0)).isInstanceOfSatisfying(FilePart.class, filePart -> {
+			assertThat(filePart.file()).isInstanceOfSatisfying(FileWithUri.class, file -> {
+				assertThat(file.mimeType()).isEqualTo("application/pdf");
+				assertThat(file.name()).isEqualTo("report.pdf");
+				assertThat(file.uri()).isEqualTo("https://example.com/report.pdf");
+			});
+		});
+	}
+
+	@Test
+	void mediaOutputWithBase64DataBecomesFilePartWithBytes() {
+		String base64 = Base64.getEncoder().encodeToString(new byte[] { 1, 2, 3 });
+		Media media = Media.builder().mimeType(MimeTypeUtils.IMAGE_PNG).data(base64).name("sheep.png").build();
+		Agent<String, Media> delegate = agent(new ParameterizedTypeReference<>() {
+		}, new ParameterizedTypeReference<>() {
+		}, s -> media);
+
+		List<Artifact> result = ConvertingAgent.builder(delegate).build().result(parts(new TextPart("draw"))).output();
+
+		assertThat(result).hasSize(1);
+		assertThat(result.get(0).parts()).hasSize(1);
+		assertThat(result.get(0).parts().get(0)).isInstanceOfSatisfying(FilePart.class, filePart -> {
+			assertThat(filePart.file()).isInstanceOfSatisfying(FileWithBytes.class, file -> {
+				assertThat(file.mimeType()).isEqualTo("image/png");
+				assertThat(file.name()).isEqualTo("sheep.png");
+				assertThat(file.bytes()).isEqualTo(base64);
+			});
+		});
 	}
 
 	@Test
