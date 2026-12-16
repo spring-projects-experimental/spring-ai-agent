@@ -24,7 +24,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.ExecutionPipeline;
 import org.springframework.ai.agent.Feature;
+import org.springframework.ai.agent.RunException;
 import org.springframework.ai.agent.WeatherTools;
+import org.springframework.ai.agent.graph.GraphWalker;
 import org.springframework.ai.agent.graph.ModelGraphAgent;
 import org.springframework.ai.agent.model.ModelEvent.ModelCallStartedEvent;
 import org.springframework.ai.agent.model.ModelListener;
@@ -42,6 +44,7 @@ import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.core.ParameterizedTypeReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 /**
  * @author Eric Bottard
@@ -254,6 +257,48 @@ class ToolCallLoopTests {
 		assertThat(chatModel.getPrompts()).hasSize(2)
 			.allSatisfy(
 					prompt -> assertThat(prompt.getSystemMessage().getText()).isEqualTo("You are a weather assistant"));
+	}
+
+	/**
+	 * With a budget of 5, the second tool results leave no room for another round.
+	 */
+	@Test
+	void wrapUpAsksForAnAnswerWhenNoOtherToolRoundFits() {
+		ScriptedChatModel chatModel = keepCallingTools().replyWhen("Answer now", "Sunny in Paris");
+		WeatherTools weatherTools = new WeatherTools();
+		Agent<String, String> agent = ModelGraphAgent
+			.builder(ToolCallLoop.builder().wrapUp("Answer now").build(), chatModel)
+			.tools(weatherTools)
+			.attribute(GraphWalker.MAX_ITERATIONS, ctx -> 5)
+			.build();
+
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Sunny in Paris");
+		assertThat(weatherTools.invocations).hasValue(2);
+		assertThat(chatModel.getPrompts()).hasSize(3);
+		assertThat(chatModel.lastPrompt().getInstructions()).extracting(m -> m.getMessageType())
+			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT,
+					MessageType.TOOL, MessageType.USER);
+	}
+
+	@Test
+	void wrapUpIgnoredByTheModelExceedsTheBudget() {
+		Agent<String, String> agent = ModelGraphAgent
+			.builder(ToolCallLoop.builder().wrapUp("Answer now").build(), keepCallingTools())
+			.tools(new WeatherTools())
+			.attribute(GraphWalker.MAX_ITERATIONS, ctx -> 5)
+			.build();
+
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("Weather in Paris?"))
+			.havingRootCause()
+			.withMessage("Graph exceeded max iteration: 5");
+	}
+
+	private static ScriptedChatModel keepCallingTools() {
+		ScriptedChatModel chatModel = new ScriptedChatModel();
+		for (int i = 0; i < 10; i++) {
+			chatModel.replyWithToolCall("getWeather", "{\"city\":\"Paris\"}");
+		}
+		return chatModel;
 	}
 
 	record Forecast(String city, boolean sunny) {

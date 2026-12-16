@@ -253,6 +253,38 @@ class GraphWalkerTests {
 		});
 	}
 
+	/**
+	 * The subgraph, its node, the subagent node and the node of the subagent leave 1
+	 * execution to the run, while the subagent has 49 left.
+	 */
+	@Test
+	void remainingIterationsIsTheLowestLeftByTheAgentsANodeRunsIn() {
+		List<Integer> remaining = new CopyOnWriteArrayList<>();
+		Node<Integer, Integer> inner = AgentNodes.builder("inner")
+			.inputType(Integer.class)
+			.outputType(Integer.class)
+			.action((n, ctx) -> {
+				remaining.add(GraphWalker.remainingIterations(ctx));
+				return n;
+			})
+			.build();
+		Agent<Integer, Integer> nestedAgent = GraphAgent.builder(singleNode(inner))
+			.attribute(GraphWalker.MAX_ITERATIONS, ctx -> 50)
+			.build();
+		Node<Integer, Integer> nested = AgentNodes.subAgent("nested", nestedAgent);
+		Node<Integer, Integer> before = AgentNodes.subgraph("before", chain(1));
+		GraphAgent
+			.builder(Graph.builder()
+				.inputType(Integer.class)
+				.outputType(Integer.class)
+				.build(g -> g.edge(g.start, before).edge(before, nested).edge(nested, g.end)))
+			.attribute(GraphWalker.MAX_ITERATIONS, ctx -> 5)
+			.build()
+			.result(0);
+
+		assertThat(remaining).containsExactly(1);
+	}
+
 	private static Graph<Integer, Integer> singleNode(Node<Integer, Integer> node) {
 		return Graph.builder()
 			.inputType(Integer.class)

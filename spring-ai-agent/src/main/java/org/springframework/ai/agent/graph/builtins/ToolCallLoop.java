@@ -16,17 +16,21 @@
 
 package org.springframework.ai.agent.graph.builtins;
 
+import java.util.List;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
+import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.ModelExecutionContext;
+import org.springframework.ai.agent.graph.GraphWalker;
 import org.springframework.ai.agent.model.StructuredResponse;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.graph.Graph;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.util.Assert;
@@ -73,6 +77,9 @@ import org.springframework.util.Assert;
  *     .outputType(Forecast.class)
  *     .build();
  * </pre>
+ * <p>
+ * The loop fails when it exceeds the {@link GraphWalker#MAX_ITERATIONS iteration budget}
+ * of the run, unless {@link Builder#wrapUp(String) wrap-up} is enabled.
  *
  * @author Eric Bottard
  * @author Sebastien Deleuze
@@ -123,11 +130,24 @@ public final class ToolCallLoop {
 	 * Create a builder with {@code String} input and output.
 	 */
 	public static Builder<String, String> builder() {
-		return new Builder<>(STRING_TYPE, Function.identity(), STRING_TYPE);
+		return new Builder<>(STRING_TYPE, Function.identity(), STRING_TYPE, null);
 	}
 
 	private static String defaultInputMapper(Object input) {
 		return (input instanceof String text ? text : JsonMapper.shared().writeValueAsString(input));
+	}
+
+	/**
+	 * The tool results, followed by the wrap-up instruction when the iteration budget
+	 * left cannot fit another tool round, made of two node executions.
+	 */
+	private static Message toolResults(ToolResponseMessage results, ModelExecutionContext context,
+			@Nullable String wrapUpInstruction) {
+		if (wrapUpInstruction == null || GraphWalker.remainingIterations(context) >= 2) {
+			return results;
+		}
+		context.getConversation().appendMessages(context, List.of(results));
+		return new UserMessage(wrapUpInstruction);
 	}
 
 	private static String textOf(AssistantMessage assistantMessage) {
@@ -150,11 +170,14 @@ public final class ToolCallLoop {
 
 		private final ParameterizedTypeReference<O> outputType;
 
+		private final @Nullable String wrapUpInstruction;
+
 		private Builder(ParameterizedTypeReference<I> inputType, Function<I, String> inputMapper,
-				ParameterizedTypeReference<O> outputType) {
+				ParameterizedTypeReference<O> outputType, @Nullable String wrapUpInstruction) {
 			this.inputType = inputType;
 			this.inputMapper = inputMapper;
 			this.outputType = outputType;
+			this.wrapUpInstruction = wrapUpInstruction;
 		}
 
 		/**
@@ -195,7 +218,7 @@ public final class ToolCallLoop {
 				Function<I2, String> inputMapper) {
 			Assert.notNull(inputType, "inputType must not be null");
 			Assert.notNull(inputMapper, "inputMapper must not be null");
-			return new Builder<>(inputType, inputMapper, this.outputType);
+			return new Builder<>(inputType, inputMapper, this.outputType, this.wrapUpInstruction);
 		}
 
 		/**
@@ -213,7 +236,19 @@ public final class ToolCallLoop {
 		 */
 		public <O2> Builder<I, O2> outputType(ParameterizedTypeReference<O2> outputType) {
 			Assert.notNull(outputType, "outputType must not be null");
-			return new Builder<>(this.inputType, this.inputMapper, outputType);
+			return new Builder<>(this.inputType, this.inputMapper, outputType, this.wrapUpInstruction);
+		}
+
+		/**
+		 * Ask the model to answer now, with the given instruction sent after the tool
+		 * results, when the {@link GraphWalker#MAX_ITERATIONS iteration budget} left
+		 * cannot fit another tool round, so that the loop can end with an answer rather
+		 * than fail. A model asking for tools anyway still fails the run.
+		 * @param instruction the instruction asking the model to answer now
+		 */
+		public Builder<I, O> wrapUp(String instruction) {
+			Assert.hasText(instruction, "instruction must not be empty");
+			return new Builder<>(this.inputType, this.inputMapper, this.outputType, instruction);
 		}
 
 		/**
@@ -225,12 +260,14 @@ public final class ToolCallLoop {
 				return (Graph<I, O>) buildTextLoop();
 			}
 			ParameterizedTypeReference<O> type = this.outputType;
+			String wrapUp = this.wrapUpInstruction;
 			var nodeSendInput = AgentNodes.callModelStructured(SEND_INPUT, type);
 			var nodeExecuteTool = AgentNodes.executeToolCalls(EXECUTE_TOOL);
 			var nodeSendToolResult = AgentNodes.builder(SEND_TOOL_RESULT)
 				.inputType(ToolResponseMessage.class)
 				.outputType(nodeSendInput.getOutputType())
-				.actionWithModel((toolResponseMessage, ctx) -> ctx.callStructured(toolResponseMessage, type))
+				.actionWithModel((toolResponseMessage, ctx) -> ctx
+					.callStructured(toolResults(toolResponseMessage, ctx, wrapUp), type))
 				.build();
 
 			return Graph.builder()
@@ -251,7 +288,12 @@ public final class ToolCallLoop {
 		private Graph<I, String> buildTextLoop() {
 			var nodeSendInput = AgentNodes.callModel(SEND_INPUT);
 			var nodeExecuteTool = AgentNodes.executeToolCalls(EXECUTE_TOOL);
-			var nodeSendToolResult = AgentNodes.sendToolResults(SEND_TOOL_RESULT);
+			String wrapUp = this.wrapUpInstruction;
+			var nodeSendToolResult = AgentNodes.builder(SEND_TOOL_RESULT)
+				.inputType(ToolResponseMessage.class)
+				.outputType(AssistantMessage.class)
+				.actionWithModel((toolResponseMessage, ctx) -> ctx.call(toolResults(toolResponseMessage, ctx, wrapUp)))
+				.build();
 
 			return Graph.builder()
 				.inputType(this.inputType)
