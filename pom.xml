@@ -58,7 +58,7 @@
 		<git.developerConnection>scm:git:ssh://git@github.com/spring-projects-experimental/spring-ai-agent.git</git.developerConnection>
 
 		<!-- Project version, see https://maven.apache.org/guides/mini/guide-maven-ci-friendly.html -->
-		<revision>0.8.1-SNAPSHOT</revision>
+		<revision>0.8.1</revision>
 
 		<!-- Language runtime -->
 		<java.version>17</java.version>
