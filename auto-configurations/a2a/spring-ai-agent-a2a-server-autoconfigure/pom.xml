@@ -55,6 +55,12 @@
 
 		<!-- Test dependencies -->
 		<dependency>
+			<groupId>org.springframework.experimental.ai</groupId>
+			<artifactId>spring-ai-agent-a2a-client</artifactId>
+			<version>${project.version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-webmvc</artifactId>
 			<scope>test</scope>
@@ -72,6 +78,11 @@
 		<dependency>
 			<groupId>org.a2aproject.sdk</groupId>
 			<artifactId>a2a-java-sdk-client-transport-grpc</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.a2aproject.sdk</groupId>
+			<artifactId>a2a-java-sdk-client-transport-rest</artifactId>
 			<scope>test</scope>
 		</dependency>
 		<dependency>
