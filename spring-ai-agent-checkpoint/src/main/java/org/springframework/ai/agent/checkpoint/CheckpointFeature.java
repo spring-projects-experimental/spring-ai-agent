@@ -19,7 +19,9 @@ package org.springframework.ai.agent.checkpoint;
 import java.util.List;
 import java.util.Map;
 
+import tools.jackson.databind.JavaType;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.AttributeKey;
 import org.springframework.ai.agent.ExecutionContext;
@@ -118,18 +120,19 @@ public class CheckpointFeature implements Feature, RunHook, TurnHook, NodeInterc
 	public Object aroundNode(Joinpoint jp, Node<Object, Object> node, Object input, ExecutionContext context) {
 		Object output = jp.proceed(node, input, context);
 		if (snapshots(context)) {
-			persistSnapshotOfSuccessfulNodeExecution(node.getName(), output, context);
+			persistSnapshotOfSuccessfulNodeExecution(node, output, context);
 		}
 		return output;
 	}
 
-	private void persistSnapshotOfSuccessfulNodeExecution(String nodeName, Object output, ExecutionContext context) {
-		JsonNode serializedNodeValue = context.getJsonMapper().valueToTree(output);
+	private void persistSnapshotOfSuccessfulNodeExecution(Node<Object, Object> node, Object output,
+			ExecutionContext context) {
+		JsonNode serializedNodeValue = serializedOutput(node, output, context.getJsonMapper());
 
 		List<JsonNode> serializedConversation = context.getConversation().toSerializedForm(context.getJsonMapper());
 		Map<String, JsonNode> serializedStorage = context.getStorage().toSerializedForm();
 		JsonNode serializedContextInput = serializedInput(context);
-		ResumeState state = NodeResumeState.forLeaf(nodeName, serializedNodeValue, serializedConversation,
+		ResumeState state = NodeResumeState.forLeaf(node.getName(), serializedNodeValue, serializedConversation,
 				serializedStorage, context.getUsage(), serializedContextInput);
 		while (context.getParent() != null) {
 			// First, chop ending '/'
@@ -187,6 +190,20 @@ public class CheckpointFeature implements Feature, RunHook, TurnHook, NodeInterc
 					context.getUsage(), serializedInput(context));
 		}
 		this.checkpointStore.save(context.getRunId(), state);
+	}
+
+	/**
+	 * Serialize the output of a node with its runtime type, specialized with the output
+	 * type of the node it is read back with, so that the elements of a generic output,
+	 * like a {@code List<Message>}, keep their polymorphic type ids.
+	 */
+	private static JsonNode serializedOutput(Node<Object, Object> node, Object output, JsonMapper jsonMapper) {
+		JavaType type = jsonMapper.constructType(node.getOutputType().getType());
+		if (!type.getRawClass().isInstance(output)) {
+			return jsonMapper.valueToTree(output);
+		}
+		type = jsonMapper.getTypeFactory().constructSpecializedType(type, output.getClass());
+		return jsonMapper.writerFor(type).valueToTree(output);
 	}
 
 	private static JsonNode serializedInput(ExecutionContext context) {

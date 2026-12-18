@@ -23,6 +23,7 @@ import java.util.Objects;
 import java.util.function.UnaryOperator;
 
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JavaType;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -140,10 +141,24 @@ public class SerializableStorage {
 	public synchronized Map<String, JsonNode> toSerializedForm() {
 		Map<String, JsonNode> serializedForm = new HashMap<>();
 		for (Map.Entry<Key<?>, Object> entry : this.liveMap.entrySet()) {
-			serializedForm.put(entry.getKey().name(), this.jsonMapper.valueToTree(entry.getValue()));
+			serializedForm.put(entry.getKey().name(), serialize(entry.getKey(), entry.getValue()));
 		}
 		serializedForm.putAll(this.unresolvedMap);
 		return serializedForm;
+	}
+
+	/**
+	 * Serialize a value with its runtime type, specialized with the generic type of its
+	 * key, so that the elements of a generic value, like a {@code List<Message>}, keep
+	 * their polymorphic type ids, which type erasure would otherwise drop.
+	 */
+	private JsonNode serialize(Key<?> key, Object value) {
+		JavaType type = this.jsonMapper.constructType(key.type.getType());
+		if (!type.getRawClass().isInstance(value)) {
+			return this.jsonMapper.valueToTree(value);
+		}
+		type = this.jsonMapper.getTypeFactory().constructSpecializedType(type, value.getClass());
+		return this.jsonMapper.writerFor(type).valueToTree(value);
 	}
 
 	/**

@@ -32,6 +32,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.serialization.SerializableStorage.Key;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.core.ParameterizedTypeReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -194,6 +197,21 @@ class SerializableStorageTests {
 		// Generic type must be resurrected thanks to the ParameterizedTypeReference
 		List<Person> people = restored.get(PEOPLE);
 		assertThat(people).containsExactly(new Person("Bob", 1), new Person("Eve", 2));
+	}
+
+	@Test
+	void roundTripRestoresPolymorphicElementsOfGenericValues() {
+		JsonMapper messageMapper = JsonMapper.builder().addModule(new MessageModule()).build();
+		Key<List<Message>> messages = Key.of("messages", new ParameterizedTypeReference<>() {
+		});
+		SerializableStorage storage = new SerializableStorage(messageMapper);
+		storage.set(messages, List.of(new UserMessage("Weather in Paris?"), new AssistantMessage("Sunny")));
+
+		SerializableStorage restored = new SerializableStorage(messageMapper);
+		restored.restoreFrom(storage.toSerializedForm());
+
+		assertThat(restored.get(messages)).containsExactly(new UserMessage("Weather in Paris?"),
+				new AssistantMessage("Sunny"));
 	}
 
 	@Test
