@@ -22,6 +22,7 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -32,6 +33,7 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
 import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
 import org.a2aproject.sdk.server.agentexecution.RequestContext;
 import org.a2aproject.sdk.server.events.InMemoryQueueManager;
@@ -624,6 +626,66 @@ class A2ANativeRemoteAgentTests {
 			assertThat(taskCancelled.await(5, TimeUnit.SECONDS)).isTrue();
 		}
 
+	}
+
+	@ParameterizedTest(name = "serverStreaming={0}, clientStreaming={1}")
+	@MethodSource("streamingModes")
+	void cancelTaskSendsTheCallContext(boolean serverStreaming, boolean clientStreaming) throws Exception {
+		CountDownLatch taskCreated = new CountDownLatch(1);
+		CountDownLatch taskCancelled = new CountDownLatch(1);
+		Map<String, Object> sentHeaders = new ConcurrentHashMap<>();
+		Map<String, Object> cancelHeaders = new ConcurrentHashMap<>();
+
+		AgentExecutor executor = new AgentExecutor() {
+			@Override
+			public void execute(RequestContext context, AgentEmitter emitter) throws A2AError {
+				sentHeaders.putAll(headers(context));
+				emitter.submit();
+				taskCreated.countDown();
+			}
+
+			@Override
+			public void cancel(RequestContext context, AgentEmitter emitter) throws A2AError {
+				cancelHeaders.putAll(headers(context));
+				emitter.cancel();
+				taskCancelled.countDown();
+			}
+		};
+
+		A2ANativeRemoteAgent agent = agentFor(executor, serverStreaming, builder -> builder
+			.callContext(context -> new ClientCallContext(Map.of(), Map.of("Authorization", "Bearer token"))));
+
+		try (AgentRun<List<Artifact>> run = agent.run(List.of(new TextPart("hello")), RunIdentification.random(),
+				clientStreaming)) {
+			assertThat(taskCreated.await(5, TimeUnit.SECONDS)).isTrue();
+			var events = run.events();
+			while (events.receiveNext()) {
+				var e = events.next();
+				if (e instanceof A2ATaskEvent taskEvent
+						&& taskEvent.source().getTask().status().state() == TaskState.TASK_STATE_SUBMITTED) {
+					break;
+				}
+				if (e instanceof A2ATaskUpdateEvent taskUpdateEvent
+						&& taskUpdateEvent.source().getTask().status().state() == TaskState.TASK_STATE_SUBMITTED) {
+					break;
+				}
+				if (e instanceof RunCompletedEvent || e instanceof RunFailedEvent) {
+					fail("agent completed/failed when it should not");
+				}
+			}
+			run.cancel();
+			assertThat(taskCancelled.await(5, TimeUnit.SECONDS)).isTrue();
+		}
+
+		assertThat(sentHeaders).containsEntry("Authorization", "Bearer token");
+		assertThat(cancelHeaders).containsEntry("Authorization", "Bearer token");
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> headers(RequestContext context) {
+		Object headers = (context.getCallContext() != null)
+				? context.getCallContext().getState().get(InProcessClientTransport.HEADERS_KEY) : null;
+		return (headers != null) ? (Map<String, Object>) headers : Map.of();
 	}
 
 	@ParameterizedTest(name = "serverStreaming={0}, clientStreaming={1}")
