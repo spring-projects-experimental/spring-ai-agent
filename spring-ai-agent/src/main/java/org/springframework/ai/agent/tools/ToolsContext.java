@@ -124,7 +124,8 @@ public class ToolsContext {
 	 */
 	public ToolResult executeToolCall(ToolCall toolCall, ExecutionContext context) {
 		String path = context.getPath();
-		context.getPipeline().publish(new ToolCallStartedEvent(path, toolCall.name(), toolCall.arguments()));
+		context.getPipeline()
+			.publish(new ToolCallStartedEvent(path, toolCall.id(), toolCall.name(), toolCall.arguments()));
 		String result;
 		try {
 			result = context.getPipeline()
@@ -132,13 +133,15 @@ public class ToolsContext {
 				.proceed(toolCall.name(), toolCall.arguments(), context);
 		}
 		catch (RuntimeException ex) {
-			context.getPipeline().publish(new ToolCallFailedEvent(path, toolCall.name(), toolCall.arguments(), ex));
+			context.getPipeline()
+				.publish(new ToolCallFailedEvent(path, toolCall.id(), toolCall.name(), toolCall.arguments(), ex));
 			if (ex instanceof ToolExecutionException toolEx) {
 				return new ToolResult(toolCall, exceptionProcessor.process(toolEx));
 			}
 			throw ex;
 		}
-		context.getPipeline().publish(new ToolCallCompletedEvent(path, toolCall.name(), toolCall.arguments(), result));
+		context.getPipeline()
+			.publish(new ToolCallCompletedEvent(path, toolCall.id(), toolCall.name(), toolCall.arguments(), result));
 		return new ToolResult(toolCall, result);
 	}
 

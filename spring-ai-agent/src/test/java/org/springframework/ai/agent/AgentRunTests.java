@@ -154,10 +154,10 @@ class AgentRunTests {
 		}
 
 		assertThat(events).filteredOn(ToolCallStartedEvent.class::isInstance)
-			.containsExactly(new ToolCallStartedEvent("", "getWeather", "{\"city\":\"Paris\"}"));
+			.containsExactly(new ToolCallStartedEvent("", "call-1", "getWeather", "{\"city\":\"Paris\"}"));
 		assertThat(events).filteredOn(ToolCallCompletedEvent.class::isInstance)
-			.containsExactly(
-					new ToolCallCompletedEvent("", "getWeather", "{\"city\":\"Paris\"}", "\"It's sunny in Paris\""));
+			.containsExactly(new ToolCallCompletedEvent("", "call-1", "getWeather", "{\"city\":\"Paris\"}",
+					"\"It's sunny in Paris\""));
 		assertThat(events).filteredOn(NodeStartedEvent.class::isInstance)
 			.map(event -> ((NodeStartedEvent) event).node())
 			.containsExactly("nodeSendInput", "nodeExecuteTool", "nodeSendToolResult");

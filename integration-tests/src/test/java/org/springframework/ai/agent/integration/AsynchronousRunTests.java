@@ -222,10 +222,12 @@ class AsynchronousRunTests {
 			.containsExactly("ToolCallComplete getWeather", "Sunny", " in", " Paris", "TextComplete Sunny in Paris");
 		// The tools of the client are executed by its own tool loop, between the rounds
 		assertThat(events).filteredOn(ToolCallStartedEvent.class::isInstance)
-			.containsExactly(new ToolCallStartedEvent("", "getWeather", "{\"city\":\"Paris\"}"));
+			.usingRecursiveFieldByFieldElementComparatorIgnoringFields("id")
+			.containsExactly(new ToolCallStartedEvent("", "**irrelevant**", "getWeather", "{\"city\":\"Paris\"}"));
 		assertThat(events).filteredOn(ToolCallCompletedEvent.class::isInstance)
-			.containsExactly(
-					new ToolCallCompletedEvent("", "getWeather", "{\"city\":\"Paris\"}", "\"It's sunny in Paris\""));
+			.usingRecursiveFieldByFieldElementComparatorIgnoringFields("id")
+			.containsExactly(new ToolCallCompletedEvent("", "**irrelevant**", "getWeather", "{\"city\":\"Paris\"}",
+					"\"It's sunny in Paris\""));
 		assertThat(weatherTools.invocations).hasValue(1);
 		assertThat(events).filteredOn(MessageEvent.class::isInstance)
 			.map(event -> ((MessageEvent) event).message().getMessageType())

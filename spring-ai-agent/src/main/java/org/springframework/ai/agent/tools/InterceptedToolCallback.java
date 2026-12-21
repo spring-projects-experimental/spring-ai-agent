@@ -16,6 +16,8 @@
 
 package org.springframework.ai.agent.tools;
 
+import java.util.UUID;
+
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.ai.agent.ExecutionContext;
@@ -68,7 +70,8 @@ final class InterceptedToolCallback implements ToolCallback {
 	public String call(String toolInput, @Nullable ToolContext toolContext) {
 		String name = getToolDefinition().name();
 		String path = this.context.getPath();
-		this.context.getPipeline().publish(new ToolCallStartedEvent(path, name, toolInput));
+		String id = UUID.randomUUID().toString();
+		this.context.getPipeline().publish(new ToolCallStartedEvent(path, id, name, toolInput));
 		String result;
 		try {
 			result = this.context.getPipeline()
@@ -79,10 +82,10 @@ final class InterceptedToolCallback implements ToolCallback {
 				.proceed(name, toolInput, this.context);
 		}
 		catch (RuntimeException ex) {
-			this.context.getPipeline().publish(new ToolCallFailedEvent(path, name, toolInput, ex));
+			this.context.getPipeline().publish(new ToolCallFailedEvent(path, id, name, toolInput, ex));
 			throw ex;
 		}
-		this.context.getPipeline().publish(new ToolCallCompletedEvent(path, name, toolInput, result));
+		this.context.getPipeline().publish(new ToolCallCompletedEvent(path, id, name, toolInput, result));
 		return result;
 	}
 
