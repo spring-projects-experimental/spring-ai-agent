@@ -150,7 +150,7 @@ class ParallelExecutionTests {
 
 	@Test
 	void pendingResumeStateIsNotTakenOverByABranch() {
-		this.context.setResumeState(ResumeState.forLeaf("node", List.of(), Map.of(), null));
+		this.context.setResumeState(ResumeState.forLeaf(List.of(), Map.of(), null));
 		Branch<String> branch = new Branch<>("a", ctx -> "a");
 
 		assertThatIllegalStateException()

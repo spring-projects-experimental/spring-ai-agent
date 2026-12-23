@@ -18,8 +18,6 @@ package org.springframework.ai.agent.chatclient;
 
 import java.util.List;
 
-import reactor.core.publisher.Flux;
-
 import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.tools.ToolsContext;
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -27,8 +25,6 @@ import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
-import org.springframework.ai.chat.client.advisor.api.StreamAdvisor;
-import org.springframework.ai.chat.client.advisor.api.StreamAdvisorChain;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
@@ -46,7 +42,7 @@ import org.springframework.ai.tool.ToolCallback;
  * @author Eric Bottard
  * @author Christian Tzolov
  */
-public class ToolEventsAdvisor implements CallAdvisor, StreamAdvisor {
+public class ToolEventsAdvisor implements CallAdvisor {
 
 	/**
 	 * The order of this advisor, before the {@link ToolCallingAdvisor}.
@@ -66,11 +62,6 @@ public class ToolEventsAdvisor implements CallAdvisor, StreamAdvisor {
 	@Override
 	public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
 		return chain.nextCall(interceptTools(request));
-	}
-
-	@Override
-	public Flux<ChatClientResponse> adviseStream(ChatClientRequest request, StreamAdvisorChain chain) {
-		return Flux.defer(() -> chain.nextStream(interceptTools(request)));
 	}
 
 	private ChatClientRequest interceptTools(ChatClientRequest request) {

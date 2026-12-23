@@ -16,25 +16,27 @@
 
 package org.springframework.ai.agent.chatclient;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.CancellationException;
 import java.util.function.Function;
 
-import io.spring.streamsource.Source;
 import org.jspecify.annotations.Nullable;
-import reactor.core.publisher.Flux;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.AbstractAgent;
 import org.springframework.ai.agent.AbstractAgentBuilder;
 import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.ExecutionContext;
+import org.springframework.ai.agent.ExecutionContextPropagation;
+import org.springframework.ai.agent.ExecutionPipeline;
+import org.springframework.ai.agent.ModelExecutionContext;
 import org.springframework.ai.agent.ResumeState;
+import org.springframework.ai.agent.RunIdentification;
+import org.springframework.ai.agent.TurnHook;
+import org.springframework.ai.agent.TurnProgressedEvent;
 import org.springframework.ai.agent.conversation.Conversation;
+import org.springframework.ai.agent.tools.ToolsContext;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ChatClient.ChatClientRequestSpec;
 import org.springframework.ai.chat.client.ResponseEntity;
@@ -44,7 +46,6 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.converter.BeanOutputConverter;
-import org.springframework.ai.streamsource.SourceAdapter;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.util.Assert;
 
@@ -52,10 +53,16 @@ import org.springframework.util.Assert;
  * {@link Agent} backed by a {@link ChatClient}, including its tool loop and advisors.
  *
  * <p>
- * A new invocation sends the conversation followed by its input through the client,
- * appending the input to the conversation once the first model round completes, then
- * appends the reply. The client's default system text supplies the agent instructions. Do
- * not configure a memory advisor: the conversation already carries the history.
+ * A new invocation sends the conversation followed by its input through the client. The
+ * agent performs the model calls of the client's tool loop, in place of the last advisor
+ * of the client, like a {@link ModelExecutionContext#callModel(List, ChatOptions)
+ * ModelExecutionContext}. The input is appended to the conversation once the model
+ * requests tool calls, then each complete tool round, and the final reply once the client
+ * responded, with the input if the model requested no tool call. The final reply is the
+ * one of the response of the client, so as modified by its advisors, like one redacting
+ * it, and without the replies an advisor rejected before calling the model again. The
+ * client's default system text supplies the agent instructions. Do not configure a memory
+ * advisor: the conversation already carries the history.
  *
  * <p>
  * Model and tool calls participate in the execution pipeline. Advisors can obtain the
@@ -72,9 +79,11 @@ import org.springframework.util.Assert;
  * {@link ExecutionContext#consumeResumeValue(ParameterizedTypeReference)}.
  *
  * <p>
- * With model streaming, later model rounds and tool calls may execute on Reactor threads.
- * Model interceptors receive aggregated responses; response frames are published as they
- * arrive.
+ * The client is always called, never streamed, so its tool loop runs on the thread of the
+ * agent, and advisors only implementing
+ * {@link org.springframework.ai.chat.client.advisor.api.StreamAdvisor} do not apply. With
+ * model streaming, the model is streamed: model interceptors and advisors receive
+ * aggregated responses; response frames are published as they arrive.
  *
  * @author Eric Bottard
  * @author Sebastien Deleuze
@@ -87,37 +96,39 @@ import org.springframework.util.Assert;
 public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 
 	/**
-	 * The name of the step of a client turn, used as {@link ResumeState#getName() resume
-	 * state name}.
+	 * The name of the {@link TurnProgressedEvent#step() step} completed by each tool
+	 * round of a turn.
 	 */
-	public static final String TURN = "turn";
+	public static final String TOOL_ROUND = "tool-round";
 
 	private final ChatClient chatClient;
 
+	/**
+	 * Calls the model of the client.
+	 */
+	private final ClientModelAccessor modelAccessor = new ClientModelAccessor();
+
+	/**
+	 * No tools: the tools of the client are executed by its tool loop.
+	 */
+	private final ToolsContext toolsContext = new ToolsContext(List.of());
+
 	private final Function<I, Prompt> toPrompt;
+
+	private final Class<O> outputType;
 
 	/**
 	 * The structured output converter of the reply, {@code null} for a {@code String}.
 	 */
 	private final @Nullable BeanOutputConverter<O> converter;
 
-	/**
-	 * Converts the text of the reply to the output type.
-	 */
-	private final Function<String, O> textConverter;
-
 	ChatClientAgent(Builder<I, O> builder) {
 		super(builder, ParameterizedTypeReference.forType(builder.inputType),
 				ParameterizedTypeReference.forType(builder.outputType));
 		this.chatClient = builder.chatClient;
 		this.toPrompt = builder.toPrompt;
-		Class<O> outputType = builder.outputType;
-		BeanOutputConverter<O> converter = (String.class.equals(outputType) ? null
-				: new BeanOutputConverter<>(outputType));
-		this.converter = converter;
-		this.textConverter = (converter != null
-				? text -> Objects.requireNonNull(converter.convert(text), "The ChatClient returned no entity")
-				: outputType::cast);
+		this.outputType = builder.outputType;
+		this.converter = (String.class.equals(this.outputType) ? null : new BeanOutputConverter<>(this.outputType));
 	}
 
 	/**
@@ -148,7 +159,7 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 	@Override
 	protected O execute(I input, ExecutionContext context) {
 		Prompt incoming = this.toPrompt.apply(input);
-		return turn(incoming.getInstructions(), incoming.getOptions(), context);
+		return turn(incoming.getInstructions(), incoming.getOptions(), (ModelExecutionContext) context);
 	}
 
 	/**
@@ -158,7 +169,30 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 	protected O resume(ExecutionContext context) {
 		Assert.state(context.restoreResumeState(ResumeState.class) != null,
 				"The agent has no resume state to resume from");
-		return turn(List.of(), null, context);
+		return turn(List.of(), null, (ModelExecutionContext) context);
+	}
+
+	/**
+	 * Create a {@link ModelExecutionContext} calling the model of the client, without
+	 * instructions nor tools: the advisors of the client build the prompts, and its tool
+	 * loop executes its tools.
+	 */
+	@Override
+	protected ExecutionContext createRootContext(RunIdentification runId, ExecutionPipeline pipeline,
+			boolean modelStreaming) {
+		return ModelExecutionContext.root(runId, pipeline, modelStreaming, this.modelAccessor, this.toolsContext, null);
+	}
+
+	/**
+	 * Variant of
+	 * {@link #createRootContext(RunIdentification, ExecutionPipeline, boolean)} for a
+	 * context nested in the one of an outer agent.
+	 */
+	@Override
+	protected ExecutionContext createNestedContext(ExecutionContext parentContext, ExecutionPipeline pipeline,
+			String name, ExecutionContextPropagation propagation) {
+		return ModelExecutionContext.nested(parentContext, pipeline, name, propagation, this.modelAccessor,
+				this.toolsContext, null);
 	}
 
 	/**
@@ -166,83 +200,41 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 	 * @param inputMessages the input messages to append to the conversation, empty when
 	 * resuming, the conversation already holding them
 	 */
-	private O turn(List<Message> inputMessages, @Nullable ChatOptions options, ExecutionContext context) {
+	private O turn(List<Message> inputMessages, @Nullable ChatOptions options, ModelExecutionContext context) {
 		Conversation conversation = context.getConversation();
 		List<Message> messages = new ArrayList<>(conversation.getMessages());
 		messages.addAll(inputMessages);
 		Prompt toSend = new Prompt(messages, options);
-		boolean modelStreaming = context.isModelStreaming();
-		// The ModelEventsAdvisor appends the input once the first model round completes
-		ModelEventsAdvisor modelEventsAdvisor = new ModelEventsAdvisor(context, inputMessages);
-		CheckpointAdvisor checkpointAdvisor = new CheckpointAdvisor(context, TURN);
-		ChatClientRequestSpec request = this.chatClient.prompt(toSend).advisors(advisors -> {
-			advisors.param(ExecutionContext.KEY, context)
-				.advisors(modelEventsAdvisor, new ToolEventsAdvisor(context), checkpointAdvisor);
-			if (modelStreaming && this.converter != null) {
-				advisors.advisors(new StructuredOutputStreamAdvisor(this.converter));
-			}
-		});
+		// The ModelCallAdvisor appends the input with the first tool call request, if any
+		ModelCallAdvisor modelCallAdvisor = new ModelCallAdvisor(context, inputMessages);
+		CheckpointAdvisor checkpointAdvisor = new CheckpointAdvisor(context);
+		ChatClientRequestSpec request = this.chatClient.prompt(toSend)
+			.advisors(advisors -> advisors.param(ExecutionContext.KEY, context)
+				.advisors(this.modelAccessor, modelCallAdvisor, new ToolEventsAdvisor(context), checkpointAdvisor));
 
 		O output;
 		ChatResponse response;
-		if (modelStreaming) {
-			// The frames of each model round are published by the ModelEventsAdvisor
-			response = lastResult(request.stream().chatResponse());
-			String text = Objects.requireNonNull(Objects.requireNonNull(response.getResult()).getOutput().getText(),
-					"The ChatClient returned no content");
-			output = this.textConverter.apply(text);
-		}
-		else if (this.converter != null) {
+		if (this.converter != null) {
 			ResponseEntity<ChatResponse, O> entity = request.call().responseEntity(this.converter);
 			output = Objects.requireNonNull(entity.entity(), "The ChatClient returned no entity");
 			response = Objects.requireNonNull(entity.response(), "The ChatClient returned no ChatResponse");
 		}
 		else {
 			response = Objects.requireNonNull(request.call().chatResponse(), "The ChatClient returned no ChatResponse");
-			output = this.textConverter
-				.apply(Objects.requireNonNull(Objects.requireNonNull(response.getResult()).getOutput().getText(),
+			output = this.outputType
+				.cast(Objects.requireNonNull(Objects.requireNonNull(response.getResult()).getOutput().getText(),
 						"The ChatClient returned no content"));
 		}
-		// If an advisor responded without calling the ModelEventsAdvisor
-		modelEventsAdvisor.appendPendingInput();
 		// The last tool round, if its tools returned their result directly
 		checkpointAdvisor.completeTurn(response);
-		// The reply of the model, with its metadata
 		AssistantMessage reply = Objects.requireNonNull(response.getResult(), "The ChatClient returned no result")
 			.getOutput();
-		conversation.appendMessages(context, List.of(reply));
+		// A pending tool call request returned by the client instead of being executed is
+		// appended when the turn completes
+		if (!reply.hasToolCalls() || context.getPendingToolCallRequest() == null) {
+			context.appendModelReply(modelCallAdvisor.getPendingInput(), reply);
+		}
 		return output;
-	}
-
-	/**
-	 * Read the responses of a streamed turn on the current thread, blocking until they
-	 * complete, and return the last one with a result: the response of the last round,
-	 * already aggregated by the {@link ModelEventsAdvisor}, the client possibly following
-	 * it with a usage-only response.
-	 * @throws CancellationException if the thread is interrupted, the interrupt flag
-	 * being set again
-	 */
-	private static ChatResponse lastResult(Flux<ChatResponse> responses) {
-		ChatResponse last = null;
-		try (Source<ChatResponse> source = SourceAdapter.toSource(responses)) {
-			while (source.receiveNext()) {
-				ChatResponse response = source.next();
-				if (response.getResult() != null) {
-					last = response;
-				}
-			}
-		}
-		catch (InterruptedException ex) {
-			Thread.currentThread().interrupt();
-			CancellationException cancellation = new CancellationException("ChatClient response consumption cancelled");
-			cancellation.initCause(ex);
-			throw cancellation;
-		}
-		catch (IOException ex) {
-			throw new UncheckedIOException(ex);
-		}
-		Assert.state(last != null, "The ChatClient returned no result");
-		return last;
 	}
 
 	/**

@@ -215,6 +215,7 @@ class ConversationTests {
 		ExecutionContext subgraph = context.nested("sub");
 
 		assertThat(subgraph.getConversation()).isSameAs(conversation);
+		assertThat(conversation.getContext()).isSameAs(context);
 		conversation.appendMessages(subgraph, List.of(new UserMessage("one")));
 		conversation.appendMessages(context, List.of(new UserMessage("two")));
 

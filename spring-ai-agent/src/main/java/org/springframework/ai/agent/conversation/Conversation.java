@@ -114,6 +114,13 @@ public class Conversation {
 	}
 
 	/**
+	 * Return the context owning this conversation.
+	 */
+	public ExecutionContext getContext() {
+		return this.context;
+	}
+
+	/**
 	 * Return an immutable snapshot of the messages of this conversation.
 	 */
 	public List<Message> getMessages() {

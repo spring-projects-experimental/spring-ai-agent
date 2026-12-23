@@ -68,6 +68,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import org.springframework.ai.agent.AgentListener;
 import org.springframework.ai.agent.AgentRun;
 import org.springframework.ai.agent.AgentRunResult;
 import org.springframework.ai.agent.InteractionRequiredException;
@@ -75,6 +76,8 @@ import org.springframework.ai.agent.RunEvent.RunCompletedEvent;
 import org.springframework.ai.agent.RunEvent.RunFailedEvent;
 import org.springframework.ai.agent.RunException;
 import org.springframework.ai.agent.RunIdentification;
+import org.springframework.ai.agent.TurnHook;
+import org.springframework.ai.agent.TurnProgressedEvent;
 import org.springframework.ai.agent.a2a.client.A2AClientEvent.A2ATaskEvent;
 import org.springframework.ai.agent.a2a.client.A2AClientEvent.A2ATaskUpdateEvent;
 import org.springframework.ai.agent.a2a.test.transport.InProcessClientTransport;
@@ -388,7 +391,11 @@ class A2ANativeRemoteAgentTests {
 				emitter.complete();
 			}
 		};
-		A2ANativeRemoteAgent agent = agentFor(asking, serverStreaming);
+		List<String> steps = new CopyOnWriteArrayList<>();
+		A2ANativeRemoteAgent agent = agentFor(asking, serverStreaming,
+				builder -> builder.hook((TurnHook) (step, context) -> steps.add("hook " + context.getPath() + step))
+					.listener(AgentListener.of(TurnProgressedEvent.class,
+							event -> steps.add("event " + event.path() + event.step()))));
 
 		RunIdentification runId = RunIdentification.random();
 
@@ -397,10 +404,50 @@ class A2ANativeRemoteAgentTests {
 				assertThat(ex.getRunId()).isEqualTo(runId);
 				assertThat(ex.getPayload()).isEqualTo("What is your name?");
 			});
+		// The task is checkpointed as a step of the agent, to resume it with the answer
+		assertThat(steps).containsExactly("hook input-required", "event input-required");
 
 		// Resume with answer
 		var result = agent.resumeResult(runId, List.of(new TextPart("Robert")));
 		assertThat(textOf(result.output().get(0))).isEqualTo("Hello Robert");
+	}
+
+	@ParameterizedTest(name = "serverStreaming={0}, clientStreaming={1}")
+	@MethodSource("streamingModes")
+	void requiresAuthReply(boolean serverStreaming, boolean clientStreaming) throws Exception {
+		AgentExecutor asking = (context, emitter) -> {
+			emitter.submit();
+			emitter.requiresAuth(emitter.newAgentMessage(List.<Part<?>>of(new TextPart("Log in first")), null));
+		};
+		List<String> steps = new CopyOnWriteArrayList<>();
+		A2ANativeRemoteAgent agent = agentFor(asking, serverStreaming, builder -> builder
+			.listener(AgentListener.of(TurnProgressedEvent.class, event -> steps.add(event.step()))));
+
+		assertThatThrownBy(
+				() -> agent.run(List.of(new TextPart("hello")), RunIdentification.random(), clientStreaming).result())
+			.isInstanceOfSatisfying(InteractionRequiredException.class,
+					ex -> assertThat(ex.getPayload()).isEqualTo("Log in first"));
+		assertThat(steps).containsExactly("auth-required");
+	}
+
+	@ParameterizedTest(name = "serverStreaming={0}, clientStreaming={1}")
+	@MethodSource("streamingModes")
+	void failingTurnHookFailsTheRun(boolean serverStreaming, boolean clientStreaming) throws Exception {
+		AgentExecutor asking = (context, emitter) -> {
+			emitter.submit();
+			emitter.requiresInput(emitter.newAgentMessage(List.<Part<?>>of(new TextPart("What is your name?")), null));
+		};
+		A2ANativeRemoteAgent agent = agentFor(asking, serverStreaming,
+				builder -> builder.hook((TurnHook) (step, context) -> {
+					throw new IllegalStateException("No checkpoint");
+				}).timeout(Duration.ofSeconds(30)));
+
+		// Without waiting for the timeout: the A2A client fails the response
+		assertTimeoutPreemptively(Duration.ofSeconds(10), () -> assertThatThrownBy(
+				() -> agent.run(List.of(new TextPart("hello")), RunIdentification.random(), clientStreaming).result())
+			.isInstanceOf(RunException.class)
+			.rootCause()
+			.hasMessage("No checkpoint"));
 	}
 
 	@ParameterizedTest(name = "serverStreaming={0}, clientStreaming={1}")

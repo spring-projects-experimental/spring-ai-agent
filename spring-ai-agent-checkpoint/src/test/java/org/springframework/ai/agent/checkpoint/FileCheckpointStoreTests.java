@@ -25,6 +25,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.node.NullNode;
 
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunIdentification;
@@ -107,7 +108,8 @@ class FileCheckpointStoreTests {
 	}
 
 	private static ResumeState snapshot(String name) {
-		return ResumeState.forLeaf(name, List.of(), Map.of(), null);
+		return ResumeState.forNonLeaf(name, List.of(), Map.of(), ResumeState.forLeaf(List.of(), Map.of(), null), null,
+				NullNode.instance);
 	}
 
 	private static List<Path> filesIn(Path dir) throws IOException {

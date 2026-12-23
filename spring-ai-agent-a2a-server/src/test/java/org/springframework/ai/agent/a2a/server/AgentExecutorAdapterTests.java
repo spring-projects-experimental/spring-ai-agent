@@ -73,11 +73,11 @@ import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.ResumeState;
+import org.springframework.ai.agent.TurnHook;
 import org.springframework.ai.agent.a2a.test.client.ExpectingClient;
 import org.springframework.ai.agent.a2a.test.transport.InProcessClientTransport;
 import org.springframework.ai.agent.a2a.test.transport.InProcessClientTransportConfig;
 import org.springframework.ai.agent.a2a.test.transport.InProcessClientTransportProvider;
-import org.springframework.ai.agent.chatclient.TurnHook;
 import org.springframework.ai.agent.checkpoint.CheckpointFeature;
 import org.springframework.ai.agent.serialization.SerializableStorage.Key;
 import org.springframework.core.ParameterizedTypeReference;
@@ -442,7 +442,7 @@ class AgentExecutorAdapterTests {
 				// Some stuff could happen first
 				ctx.getStorage().set(foobar, 33);
 				// This triggers a checkpoint generation
-				ctx.getPipeline().invokeHooks(TurnHook.class, hook -> hook.onTurnProgress(ctx.getPath(), ctx));
+				ctx.getPipeline().invokeHooks(TurnHook.class, hook -> hook.onTurnProgress("question", ctx));
 				throw new InteractionRequiredException(List.of(new TextPart("What's your age again?")), ctx.getRunId(),
 						"");
 			}).resumeBehavior((answer, ctx) -> {

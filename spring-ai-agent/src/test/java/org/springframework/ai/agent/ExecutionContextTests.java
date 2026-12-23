@@ -23,14 +23,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.node.NullNode;
 
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.NodeInterceptor;
-import org.springframework.ai.agent.graph.NodeResumeState;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.model.ModelCallInterceptor;
 import org.springframework.ai.agent.serialization.SerializableStorage;
@@ -224,12 +225,12 @@ class ExecutionContextTests {
 	@Test
 	void restoreResumeStateOfAnotherType() {
 		ExecutionContext context = TestContexts.root(new RunIdentification("s-1", "r-1"));
-		assertThat(context.restoreResumeState(NodeResumeState.class)).isNull();
-		context.setResumeState(ResumeState.forLeaf("step", List.of(), Map.of(), null));
+		assertThat(context.restoreResumeState(OtherResumeState.class)).isNull();
+		context.setResumeState(ResumeState.forLeaf(List.of(), Map.of(), null));
 
-		assertThatIllegalStateException().isThrownBy(() -> context.restoreResumeState(NodeResumeState.class))
+		assertThatIllegalStateException().isThrownBy(() -> context.restoreResumeState(OtherResumeState.class))
 			.withMessageStartingWith("The resume state of the context at path '' of run")
-			.withMessageContaining("is a ResumeState, not a NodeResumeState");
+			.withMessageContaining("is a ResumeState, not a OtherResumeState");
 	}
 
 	@Test
@@ -345,6 +346,43 @@ class ExecutionContextTests {
 			.isEqualTo("hello, invoice processed at 2026-09-10T12:00:00Z (no locale)");
 	}
 
+	@Test
+	void reportTurnProgressInvokesTheTurnHooksThenPublishesTheEvent() {
+		List<String> reported = new CopyOnWriteArrayList<>();
+		Agent<String, String> agent = GraphAgent.builder(graph(turnProgress()))
+			.hook((TurnHook) (step, context) -> reported.add("hook " + context.getPath() + step))
+			.listener(AgentListener.of(TurnProgressedEvent.class,
+					event -> reported.add("event " + event.path() + event.step())))
+			.build();
+
+		agent.result("go");
+
+		// Reported by the node, then by the walker once the node completes, the events
+		// being received asynchronously
+		assertThat(reported).startsWith("hook half")
+			.endsWith("event progress")
+			.containsExactlyInAnyOrder("hook half", "event half", "hook progress", "event progress");
+	}
+
+	@Test
+	void interactionRequiredByATurnHookFailsTheRun() {
+		List<TurnProgressedEvent> published = new CopyOnWriteArrayList<>();
+		Agent<String, String> agent = GraphAgent.builder(graph(turnProgress())).hook((TurnHook) (step, context) -> {
+			throw new InteractionRequiredException("Approve?", context.getRunId(), context.getPath());
+		}).listener(AgentListener.of(TurnProgressedEvent.class, published::add)).build();
+
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("go"))
+			.withCauseInstanceOf(InteractionRequiredException.class);
+		assertThat(published).isEmpty();
+	}
+
+	private static Node<String, String> turnProgress() {
+		return AgentNodes.builder("progress").inputType(String.class).outputType(String.class).action((input, ctx) -> {
+			ctx.reportTurnProgress("half");
+			return input;
+		}).build();
+	}
+
 	/**
 	 * A feature setting an attribute on the root context of the run, like a tracing
 	 * feature its trace id.
@@ -415,6 +453,14 @@ class ExecutionContextTests {
 		 */
 		Actor delegate(String agent) {
 			return new Actor(agent + " for " + this.name);
+		}
+
+	}
+
+	static class OtherResumeState extends ResumeState {
+
+		OtherResumeState() {
+			super(List.of(), Map.of(), null, null, null, NullNode.instance);
 		}
 
 	}

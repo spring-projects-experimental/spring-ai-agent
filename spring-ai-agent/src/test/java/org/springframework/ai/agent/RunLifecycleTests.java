@@ -31,7 +31,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.agent.RunEvent.RunCompletedEvent;
 import org.springframework.ai.agent.RunEvent.RunFailedEvent;
 import org.springframework.ai.agent.RunEvent.RunStartedEvent;
-import org.springframework.ai.agent.chatclient.TurnHook;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.graph.Graph;
@@ -43,8 +42,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 /**
  * Tests for {@link RunLifecycle} and the {@link RunHook run}, {@link AgentLifecycleHook
- * agent lifecycle} and {@link org.springframework.ai.agent.chatclient.TurnHook turn}
- * hooks.
+ * agent lifecycle} and {@link TurnHook turn} hooks.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard

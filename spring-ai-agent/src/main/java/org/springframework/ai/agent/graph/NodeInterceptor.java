@@ -22,8 +22,8 @@ import org.springframework.ai.graph.Node;
 
 /**
  * An {@link AgentInterceptor} wrapping the execution of the graph nodes of a run, for
- * instance to persist a snapshot after each node, or to execute the node durably
- * elsewhere.
+ * instance to execute the node durably elsewhere. Checkpoints are saved by a
+ * {@link org.springframework.ai.agent.TurnHook} once the node completed.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard

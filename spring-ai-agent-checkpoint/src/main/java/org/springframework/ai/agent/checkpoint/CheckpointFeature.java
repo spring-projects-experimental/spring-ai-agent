@@ -29,20 +29,18 @@ import org.springframework.ai.agent.ParallelExecution;
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunHook;
 import org.springframework.ai.agent.SelectionPolicy;
-import org.springframework.ai.agent.chatclient.TurnHook;
-import org.springframework.ai.agent.graph.NodeInterceptor;
-import org.springframework.ai.agent.graph.NodeResumeState;
-import org.springframework.ai.graph.Node;
+import org.springframework.ai.agent.TurnHook;
 import org.springframework.util.Assert;
 
 /**
  * {@link Feature} for checkpoint recovery through a {@link CheckpointStore}.
  *
  * <p>
- * Saves a {@link ResumeState} after each successful graph node or completed chat client
- * tool round, subgraphs and subagents included. Restores the latest snapshot when a run
- * starts and deletes it on successful completion. Failed and interrupted runs retain
- * their latest snapshot for resumption.
+ * Saves a {@link ResumeState} at the end of each step of a turn, reported to its
+ * {@link TurnHook}, like a completed graph node or chat client tool round, subgraphs and
+ * subagents included. Restores the latest snapshot when a run starts and deletes it on
+ * successful completion. Failed and interrupted runs retain their latest snapshot for
+ * resumption.
  *
  * <p>
  * An interrupted run resumes from its latest snapshot, executing again the step that
@@ -61,10 +59,9 @@ import org.springframework.util.Assert;
  * @author Eric Bottard
  * @author Sebastien Deleuze
  * @author Christian Tzolov
- * @see org.springframework.ai.agent.graph.NodeInterceptor
- * @see org.springframework.ai.agent.chatclient.TurnHook
+ * @see TurnHook
  */
-public class CheckpointFeature implements Feature, RunHook, TurnHook, NodeInterceptor {
+public class CheckpointFeature implements Feature, RunHook, TurnHook {
 
 	/**
 	 * The feature snapshotting the run, only set on the root context of each run it
@@ -93,7 +90,6 @@ public class CheckpointFeature implements Feature, RunHook, TurnHook, NodeInterc
 	@Override
 	public void install(ExecutionPipeline.Builder pipeline) {
 		pipeline.installHook(this);
-		pipeline.installInterceptor(this);
 		pipeline.resumable();
 	}
 
@@ -115,41 +111,9 @@ public class CheckpointFeature implements Feature, RunHook, TurnHook, NodeInterc
 	}
 
 	@Override
-	public Object aroundNode(Joinpoint jp, Node<Object, Object> node, Object input, ExecutionContext context) {
-		Object output = jp.proceed(node, input, context);
-		if (snapshots(context)) {
-			persistSnapshotOfSuccessfulNodeExecution(node.getName(), output, context);
-		}
-		return output;
-	}
-
-	private void persistSnapshotOfSuccessfulNodeExecution(String nodeName, Object output, ExecutionContext context) {
-		JsonNode serializedNodeValue = context.getJsonMapper().valueToTree(output);
-
-		List<JsonNode> serializedConversation = context.getConversation().toSerializedForm(context.getJsonMapper());
-		Map<String, JsonNode> serializedStorage = context.getStorage().toSerializedForm();
-		JsonNode serializedContextInput = serializedInput(context);
-		ResumeState state = NodeResumeState.forLeaf(nodeName, serializedNodeValue, serializedConversation,
-				serializedStorage, context.getUsage(), serializedContextInput);
-		while (context.getParent() != null) {
-			// First, chop ending '/'
-			String parentNodeName = context.getPath().substring(0, context.getPath().length() - 1);
-			parentNodeName = parentNodeName.substring(parentNodeName.lastIndexOf('/') + 1);
-
-			context = context.getParent();
-			serializedContextInput = serializedInput(context);
-			serializedConversation = context.getConversation().toSerializedForm(context.getJsonMapper());
-			serializedStorage = context.getStorage().toSerializedForm();
-			state = ResumeState.forNonLeaf(parentNodeName, serializedConversation, serializedStorage, state,
-					context.getUsage(), serializedContextInput);
-		}
-		this.checkpointStore.save(context.getRunId(), state);
-	}
-
-	@Override
 	public void onTurnProgress(String step, ExecutionContext context) {
 		if (snapshots(context)) {
-			persistSnapshotOfTurnProgress(step, context);
+			persistSnapshotOfTurnProgress(context);
 		}
 	}
 
@@ -170,10 +134,10 @@ public class CheckpointFeature implements Feature, RunHook, TurnHook, NodeInterc
 		return startedRun(context) && context.getAttribute(ParallelExecution.BRANCH) == null;
 	}
 
-	private void persistSnapshotOfTurnProgress(String step, ExecutionContext context) {
+	private void persistSnapshotOfTurnProgress(ExecutionContext context) {
 		List<JsonNode> serializedConversation = context.getConversation().toSerializedForm(context.getJsonMapper());
 		Map<String, JsonNode> serializedStorage = context.getStorage().toSerializedForm();
-		ResumeState state = ResumeState.forLeaf(step, serializedConversation, serializedStorage, context.getUsage(),
+		ResumeState state = ResumeState.forLeaf(serializedConversation, serializedStorage, context.getUsage(),
 				serializedInput(context));
 		while (context.getParent() != null) {
 			// First, chop ending '/'

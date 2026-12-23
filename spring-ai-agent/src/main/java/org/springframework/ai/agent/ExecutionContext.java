@@ -316,6 +316,37 @@ public class ExecutionContext {
 		}
 	}
 
+	/**
+	 * Report that a step of the turn of the agent of this context completed, reaching a
+	 * point the turn can be resumed from, once its conversation and storage are updated:
+	 * invoke the {@link TurnHook turn hooks}, then publish a {@link TurnProgressedEvent}.
+	 * @param step the name of the completed step, see {@link TurnProgressedEvent#step()}
+	 * @throws RunException wrapping the {@link InteractionRequiredException} thrown by a
+	 * hook, which does not interrupt the run
+	 */
+	public void reportTurnProgress(String step) {
+		this.pipeline.invokeHooks(TurnHook.class, hook -> {
+			try {
+				hook.onTurnProgress(step, this);
+			}
+			catch (InteractionRequiredException ex) {
+				throw new RunException(this.runId, ex);
+			}
+		});
+		this.pipeline.publish(new TurnProgressedEvent(this.path, step));
+	}
+
+	/**
+	 * Complete the turn of the agent of this context, once it returned its output, before
+	 * its {@link ExecutionContextPropagation} completes. Does nothing by default.
+	 * <p>
+	 * Called by {@link AbstractAgent} for the root or nested context of each agent, not
+	 * for the ones of its subgraphs and parallel branches, nor when the agent fails or is
+	 * interrupted.
+	 */
+	protected void completeTurn() {
+	}
+
 	private static @Nullable Long sum(@Nullable Long tokens, @Nullable Long added) {
 		if (tokens == null) {
 			return added;
@@ -489,8 +520,8 @@ public class ExecutionContext {
 	 * The {@link ResumeState#getChild() child state}, the one of the next nesting level,
 	 * becomes the pending state, transferred to the next nested context, of a subgraph or
 	 * of a subagent. This allows agents to resume at any nesting depth.
-	 * @return the consumed resume state, giving the {@link ResumeState#getName() step} to
-	 * resume, or {@code null} if there is no pending resume state
+	 * @return the consumed resume state, giving the {@link ResumeState#getName() nested
+	 * context} to resume in, or {@code null} if there is no pending resume state
 	 * @throws IllegalStateException if the pending resume state is not of the given type
 	 */
 	public <S extends ResumeState> @Nullable S restoreResumeState(Class<S> type) {

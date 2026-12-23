@@ -144,7 +144,7 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 			context.setResumeValue(value);
 			context.setAttributes(this.attributes);
 			return context;
-		}, null, this::resume);
+		}, null, context -> completeTurn(resume(context), context));
 	}
 
 	@Override
@@ -241,11 +241,16 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 	 */
 	private O executeOrResume(@Nullable I input, ExecutionContext context) {
 		if (context.hasResumeState()) {
-			return resume(context);
+			return completeTurn(resume(context), context);
 		}
 		// Guaranteed by doInvoke for a root context, always set for a nested one
 		Assert.state(input != null, "No input");
-		return execute(input, context);
+		return completeTurn(execute(input, context), context);
+	}
+
+	private O completeTurn(O output, ExecutionContext context) {
+		context.completeTurn();
+		return output;
 	}
 
 }

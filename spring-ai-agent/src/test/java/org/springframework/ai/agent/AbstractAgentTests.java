@@ -205,7 +205,7 @@ class AbstractAgentTests {
 			@Override
 			public void onRunStart(ExecutionContext context) {
 				if (interrupted.getAndSet(false)) {
-					context.setResumeState(ResumeState.forLeaf("step", List.of(), Map.of(), null));
+					context.setResumeState(ResumeState.forLeaf(List.of(), Map.of(), null));
 				}
 			}
 
@@ -264,7 +264,7 @@ class AbstractAgentTests {
 
 			@Override
 			public void onRunStart(ExecutionContext context) {
-				context.setResumeState(ResumeState.forLeaf("step", List.of(), Map.of(), null));
+				context.setResumeState(ResumeState.forLeaf(List.of(), Map.of(), null));
 			}
 
 		}).resumable().build();
@@ -316,7 +316,7 @@ class AbstractAgentTests {
 
 					@Override
 					public void onRunStart(ExecutionContext context) {
-						context.setResumeState(ResumeState.forLeaf("step", List.of(), Map.of(), null));
+						context.setResumeState(ResumeState.forLeaf(List.of(), Map.of(), null));
 					}
 
 				});
@@ -407,8 +407,8 @@ class AbstractAgentTests {
 	private static ExecutionContext parentResumingFrom(String name) {
 		ExecutionContext interrupted = TestContexts.root();
 		interrupted.getConversation().appendMessages(interrupted, List.of(new UserMessage("hello")));
-		ResumeState subagentState = ResumeState.forLeaf("step",
-				interrupted.getConversation().toSerializedForm(interrupted.getJsonMapper()), Map.of(), null);
+		ResumeState subagentState = ResumeState
+			.forLeaf(interrupted.getConversation().toSerializedForm(interrupted.getJsonMapper()), Map.of(), null);
 		ExecutionContext parent = TestContexts.root();
 		parent.setResumeState(ResumeState.forNonLeaf(name, List.of(), Map.of(), subagentState, null,
 				parent.getJsonMapper().nullNode()));

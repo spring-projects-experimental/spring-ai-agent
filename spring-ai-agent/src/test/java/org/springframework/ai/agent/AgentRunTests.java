@@ -46,7 +46,6 @@ import org.springframework.ai.agent.RunEvent.RunFailedEvent;
 import org.springframework.ai.agent.RunEvent.RunInterruptedEvent;
 import org.springframework.ai.agent.RunEvent.RunStartedEvent;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
-import org.springframework.ai.agent.chatclient.TurnProgressedEvent;
 import org.springframework.ai.agent.conversation.ConversationEvent.MessageEvent;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.ModelGraphAgent;
@@ -66,9 +65,12 @@ import org.springframework.ai.agent.tools.ToolEvent.ToolCallCompletedEvent;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallFailedEvent;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallStartedEvent;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -126,8 +128,8 @@ class AgentRunTests {
 		assertThat(events).map(AgentRunTests::describe)
 			.containsExactly("RunStarted", "AgentStarted", "NodeStarted nodeSendInput", "ModelCallStarted",
 					"TextDelta Sunny", "TextDelta  in", "TextDelta  Paris", "TextComplete Sunny in Paris",
-					"ModelCallCompleted", "Message USER", "Message ASSISTANT", "NodeCompleted nodeSendInput",
-					"AgentCompleted Sunny in Paris", "RunCompleted Sunny in Paris");
+					"ModelCallCompleted", "Message USER", "Message ASSISTANT", "TurnProgressed",
+					"NodeCompleted nodeSendInput", "AgentCompleted Sunny in Paris", "RunCompleted Sunny in Paris");
 		assertThat(events).allSatisfy(event -> assertThat(event.path()).isEqualTo(""));
 		assertThat(((RunStartedEvent) events.get(0)).runId()).isEqualTo(runId);
 		assertThat(((RunCompletedEvent) events.get(events.size() - 1)).runId()).isEqualTo(runId);
@@ -336,9 +338,10 @@ class AgentRunTests {
 		assertThatExceptionOfType(RunException.class)
 			.isThrownBy(() -> drainInto(agent.run("Weather in Paris?").events(), events));
 
+		// The tool call request is not appended without the results of its tools
 		assertThat(events).map(AgentRunTests::describe)
 			.containsExactly("RunStarted", "AgentStarted", "NodeStarted nodeSendInput", "ModelCallStarted",
-					"ToolCallComplete getWeather", "ModelCallCompleted", "Message USER", "Message ASSISTANT",
+					"ToolCallComplete getWeather", "ModelCallCompleted", "Message USER", "TurnProgressed",
 					"NodeCompleted nodeSendInput", "NodeStarted nodeExecuteTool", "ToolCallStarted getWeather",
 					"ToolCallFailed getWeather", "NodeFailed nodeExecuteTool", "AgentFailed", "RunFailed");
 		assertThat(((RunFailedEvent) events.get(events.size() - 1)).error())
@@ -574,6 +577,111 @@ class AgentRunTests {
 					"RunCompleted Hello there");
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = { "graph", "chat" })
+	void toolRoundsAreAppendedAlikeByBothAgents(String kind) {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
+			.reply("Sunny in Paris");
+		List<AgentEvent> events = new CopyOnWriteArrayList<>();
+		Agent<String, String> agent = (kind.equals("graph")
+				? ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
+					.tools(new WeatherTools())
+					.listener(AgentListener.of(AgentEvent.class, events::add))
+					.build()
+				: ChatClientAgent.builder(ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build())
+					.listener(AgentListener.of(AgentEvent.class, events::add))
+					.build());
+
+		AgentRunResult<String> result = agent.result("Weather in Paris?");
+
+		assertThat(result.output()).isEqualTo("Sunny in Paris");
+		assertThat(result.messages()).extracting(Message::getMessageType)
+			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT);
+		// The tool call request is appended with the results of its tools, once they
+		// complete, and each other message once the model call it was sent or received
+		// with completes
+		assertThat(events).map(AgentRunTests::describe)
+			.filteredOn(event -> event.startsWith("Message") || event.startsWith("ModelCall")
+					|| event.startsWith("ToolCallStarted"))
+			.containsExactly("ModelCallStarted", "ModelCallCompleted", "Message USER", "ToolCallStarted getWeather",
+					"Message ASSISTANT", "Message TOOL", "ModelCallStarted", "ModelCallCompleted", "Message ASSISTANT");
+	}
+
+	@Test
+	void toolCallRequestPendingAtTheEndOfAGraphAgentTurnIsAppendedWithoutResult() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}");
+		Agent<String, AssistantMessage> agent = ModelGraphAgent.builder(askGraph(), chatModel).build();
+
+		AgentRunResult<AssistantMessage> result = agent.result("Weather in Paris?");
+
+		// The tool calls are returned by the graph instead of being executed
+		assertThat(result.output().hasToolCalls()).isTrue();
+		assertThatToolCallsHaveNoRecordedResult(result.messages());
+	}
+
+	@Test
+	void toolCallRequestPendingAtTheEndOfAChatClientAgentTurnIsAppendedWithoutResult() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}");
+		WeatherTools weatherTools = new WeatherTools();
+		ChatClient chatClient = ChatClient.builder(chatModel)
+			.defaultTools(weatherTools)
+			.defaultAdvisors(ToolCallingAdvisor.builder().toolExecutionEligibilityChecker(response -> false).build())
+			.build();
+		Agent<String, String> agent = ChatClientAgent.of(chatClient);
+
+		AgentRunResult<String> result = agent.result("Weather in Paris?");
+
+		// The tool calls are returned by the client instead of being executed
+		assertThat(weatherTools.invocations).hasValue(0);
+		assertThatToolCallsHaveNoRecordedResult(result.messages());
+	}
+
+	private static void assertThatToolCallsHaveNoRecordedResult(List<Message> messages) {
+		assertThat(messages).extracting(Message::getMessageType)
+			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL);
+		assertThat(((ToolResponseMessage) messages.get(2)).getResponses()).extracting(ToolResponse::responseData)
+			.containsExactly("No result was recorded for this tool call.");
+	}
+
+	@Test
+	void toolCallRequestPendingAtTheEndOfASubgraphIsAppendedWithItsRound() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
+			.reply("Sunny in Paris");
+		List<AgentEvent> events = new CopyOnWriteArrayList<>();
+		Node<AssistantMessage, AssistantMessage> useTools = AgentNodes.builder("useTools")
+			.inputType(AssistantMessage.class)
+			.outputType(AssistantMessage.class)
+			.actionWithModel((request, ctx) -> ctx.call(ctx.executeToolCalls(request.getToolCalls())))
+			.build();
+		Graph<String, AssistantMessage> graph = Graph.builder()
+			.inputType(String.class)
+			.outputType(AssistantMessage.class)
+			.build(g -> {
+				var ask = AgentNodes.subgraph("ask", askGraph());
+				g.edge(g.start, ask).edge(ask, useTools).edge(useTools, g.end);
+			});
+		Agent<String, AssistantMessage> agent = ModelGraphAgent.builder(graph, chatModel)
+			.tools(new WeatherTools())
+			.listener(AgentListener.of(AgentEvent.class, events::add))
+			.build();
+
+		AgentRunResult<AssistantMessage> result = agent.result("Weather in Paris?");
+
+		// The graph the subgraph returns to completes the round of the request
+		assertThat(result.output().getText()).isEqualTo("Sunny in Paris");
+		assertThat(events).map(AgentRunTests::describe)
+			.filteredOn(event -> event.startsWith("Message") || event.startsWith("ToolCallStarted"))
+			.containsExactly("Message USER", "ToolCallStarted getWeather", "Message ASSISTANT", "Message TOOL",
+					"Message ASSISTANT");
+	}
+
+	private static Graph<String, AssistantMessage> askGraph() {
+		return Graph.builder().inputType(String.class).outputType(AssistantMessage.class).build(g -> {
+			var ask = AgentNodes.callModel("ask");
+			g.edge(g.start, ask).edge(ask, g.end);
+		});
+	}
+
 	@Test
 	void chatClientAgentWithModelStreamingNotifiesFeaturesOncePerModelRound() throws Exception {
 		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
@@ -630,7 +738,7 @@ class AgentRunTests {
 		assertThat(events).map(AgentRunTests::describe)
 			.containsExactly("RunStarted", "AgentStarted", "NodeStarted nodeSendInput", "ModelCallStarted",
 					"ReasoningComplete Thinking", "TextComplete Recorded", "ModelCallCompleted", "Message USER",
-					"Message ASSISTANT", "NodeCompleted nodeSendInput", "AgentCompleted Recorded",
+					"Message ASSISTANT", "TurnProgressed", "NodeCompleted nodeSendInput", "AgentCompleted Recorded",
 					"RunCompleted Recorded");
 	}
 
@@ -685,8 +793,8 @@ class AgentRunTests {
 		assertThat(events).map(AgentRunTests::describe)
 			.containsExactly("RunStarted", "AgentStarted", "NodeStarted nodeSendInput", "ModelCallStarted",
 					"TextDelta Sun", "ReasoningComplete Thinking", "TextComplete Recorded", "ModelCallCompleted",
-					"Message USER", "Message ASSISTANT", "NodeCompleted nodeSendInput", "AgentCompleted Recorded",
-					"RunCompleted Recorded");
+					"Message USER", "Message ASSISTANT", "TurnProgressed", "NodeCompleted nodeSendInput",
+					"AgentCompleted Recorded", "RunCompleted Recorded");
 	}
 
 	@Test
@@ -781,7 +889,8 @@ class AgentRunTests {
 		assertThat(observed).map(AgentRunTests::describe)
 			.containsExactly("RunStarted", "AgentStarted", "NodeStarted nodeSendInput", "ModelCallStarted",
 					"TextComplete Sunny in Paris", "ModelCallCompleted", "Message USER", "Message ASSISTANT",
-					"NodeCompleted nodeSendInput", "AgentCompleted Sunny in Paris", "RunCompleted Sunny in Paris");
+					"TurnProgressed", "NodeCompleted nodeSendInput", "AgentCompleted Sunny in Paris",
+					"RunCompleted Sunny in Paris");
 	}
 
 	@Test
@@ -1031,6 +1140,9 @@ class AgentRunTests {
 		}
 		if (event instanceof NodeStartedEvent e) {
 			return "NodeStarted " + e.node();
+		}
+		if (event instanceof TurnProgressedEvent) {
+			return "TurnProgressed";
 		}
 		if (event instanceof NodeCompletedEvent e) {
 			return "NodeCompleted " + e.node();

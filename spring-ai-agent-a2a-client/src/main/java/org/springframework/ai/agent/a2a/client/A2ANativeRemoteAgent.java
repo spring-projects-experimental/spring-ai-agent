@@ -68,10 +68,10 @@ import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunException;
 import org.springframework.ai.agent.RunIdentification;
+import org.springframework.ai.agent.TurnProgressedEvent;
 import org.springframework.ai.agent.a2a.client.A2AClientEvent.A2AMessageEvent;
 import org.springframework.ai.agent.a2a.client.A2AClientEvent.A2ATaskEvent;
 import org.springframework.ai.agent.a2a.client.A2AClientEvent.A2ATaskUpdateEvent;
-import org.springframework.ai.agent.chatclient.TurnHook;
 import org.springframework.ai.agent.serialization.SerializableStorage.Key;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -103,6 +103,18 @@ import org.springframework.util.MimeTypeUtils;
  * @author Eric Bottard
  */
 public class A2ANativeRemoteAgent extends AbstractAgent<List<Part<?>>, List<Artifact>> implements AutoCloseable {
+
+	/**
+	 * The name of the {@link TurnProgressedEvent#step() step} completed when the task
+	 * asks for input.
+	 */
+	public static final String INPUT_REQUIRED = "input-required";
+
+	/**
+	 * The name of the {@link TurnProgressedEvent#step() step} completed when the task
+	 * asks for authentication.
+	 */
+	public static final String AUTH_REQUIRED = "auth-required";
 
 	private static final ParameterizedTypeReference<List<Part<?>>> PARTS = new ParameterizedTypeReference<>() {
 	};
@@ -429,16 +441,16 @@ public class A2ANativeRemoteAgent extends AbstractAgent<List<Part<?>>, List<Arti
 					// In progress: the next updates are awaited
 				}
 				case TASK_STATE_FAILED, TASK_STATE_REJECTED, TASK_STATE_CANCELED -> reportFailure(task);
-				case TASK_STATE_INPUT_REQUIRED, TASK_STATE_AUTH_REQUIRED -> reportInteractionRequired(task);
+				case TASK_STATE_INPUT_REQUIRED -> reportInteractionRequired(task, INPUT_REQUIRED);
+				case TASK_STATE_AUTH_REQUIRED -> reportInteractionRequired(task, AUTH_REQUIRED);
 				default -> throw new UnsupportedOperationException("unsupported state " + task.status().state());
 			}
 		}
 
-		private void reportInteractionRequired(Task task) {
+		private void reportInteractionRequired(Task task, String step) {
 			this.context.getStorage().set(TASK_ID, task.id());
-			// This triggers a checkpoint generation
-			this.context.getPipeline()
-				.invokeHooks(TurnHook.class, hook -> hook.onTurnProgress(this.context.getPath(), this.context));
+			// Checkpointed, to resume the task with the answer
+			this.context.reportTurnProgress(step);
 			this.response.completeExceptionally(new InteractionRequiredException(
 					concatenatedTextOf(task.status().message()), this.context.getRunId(), this.context.getPath()));
 		}

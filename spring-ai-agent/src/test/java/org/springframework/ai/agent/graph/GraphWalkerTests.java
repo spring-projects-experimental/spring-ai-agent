@@ -24,11 +24,14 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.ai.agent.Agent;
+import org.springframework.ai.agent.AgentListener;
 import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.ExecutionContextPropagation;
 import org.springframework.ai.agent.RunException;
 import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.agent.TestContexts;
+import org.springframework.ai.agent.TurnHook;
+import org.springframework.ai.agent.graph.NodeEvent.NodeFailedEvent;
 import org.springframework.ai.agent.graph.NodeEvent.NodeStartedEvent;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.graph.Graph;
@@ -113,6 +116,56 @@ class GraphWalkerTests {
 
 		GraphWalker<String, String> walker = new GraphWalker<>(outer);
 		assertThat(walker.walk("hello", rootContext())).isEqualTo("H*LL*H*LL*");
+	}
+
+	@Test
+	void eachCompletedNodeEndsAStepOfTheTurn() {
+		Node<String, String> upper = AgentNodes.builder("upper")
+			.inputType(String.class)
+			.outputType(String.class)
+			.action((i, c) -> i.toUpperCase(Locale.ROOT))
+			.build();
+		Node<String, String> doubler = AgentNodes.builder("doubler")
+			.inputType(String.class)
+			.outputType(String.class)
+			.action((i, c) -> i + i)
+			.build();
+		Node<String, String> inner = AgentNodes.subgraph("inner", Graph.sequence(upper).build());
+		List<String> steps = new CopyOnWriteArrayList<>();
+		ExecutionContext[] root = new ExecutionContext[1];
+		Agent<String, String> agent = GraphAgent.builder(Graph.sequence(inner).then(doubler).build())
+			.hook((TurnHook) (step, context) -> {
+				root[0] = context.getRoot();
+				assertThat(context.getStorage().getOrNull(GraphWalker.COMPLETED_NODE_KEY)).isEqualTo(step);
+				steps.add(context.getPath() + step);
+			})
+			.build();
+
+		assertThat(agent.result("hi").output()).isEqualTo("HIHI");
+		assertThat(steps).containsExactly("inner/upper", "inner", "doubler");
+		// Removed once the walk completes
+		assertThat(root[0].getStorage().getOrNull(GraphWalker.COMPLETED_NODE_KEY)).isNull();
+	}
+
+	@Test
+	void nodeWhoseStepFailsToBeReportedFailsWithItsInput() {
+		Node<String, String> upper = AgentNodes.builder("upper")
+			.inputType(String.class)
+			.outputType(String.class)
+			.action((i, c) -> i.toUpperCase(Locale.ROOT))
+			.build();
+		List<NodeEvent> events = new CopyOnWriteArrayList<>();
+		IllegalStateException failure = new IllegalStateException("Disk full");
+		Agent<String, String> agent = GraphAgent.builder(Graph.sequence(upper).build())
+			.hook((TurnHook) (step, context) -> {
+				throw failure;
+			})
+			.listener(AgentListener.of(NodeEvent.class, events::add))
+			.build();
+
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.run("hi").result()).withCause(failure);
+		assertThat(events).containsExactly(new NodeStartedEvent("", "upper", "hi"),
+				new NodeFailedEvent("", "upper", "hi", failure));
 	}
 
 	/**

@@ -37,8 +37,11 @@ import org.springframework.util.Assert;
  *
  * <p>
  * Node execution passes through {@link NodeInterceptor interceptors} and publishes
- * {@link NodeEvent events}. A pending {@link NodeResumeState} resumes after a completed
- * node; a parent resume state continues within a subgraph or subagent.
+ * {@link NodeEvent events}. Each completed node ends a step of the turn: its name and
+ * output are recorded in the storage of the context, see {@link #COMPLETED_NODE_KEY},
+ * then it is {@link ExecutionContext#reportTurnProgress(String) reported}. An innermost
+ * resume state resumes after the completed node of its storage; a parent resume state
+ * continues within a subgraph or subagent.
  *
  * <p>
  * Instances are stateless and thread-safe. Each walk requires its own context.
@@ -58,6 +61,20 @@ public class GraphWalker<I, O> {
 	 */
 	public static final SerializableStorage.Key<Integer> ITERATION_KEY = SerializableStorage.Key
 		.of("spring-ai-iteration", Integer.class);
+
+	/**
+	 * The storage key of the name of the last node completed by the graph walked on a
+	 * context, from which the walk resumes, removed with its output once the walk
+	 * completes.
+	 */
+	public static final SerializableStorage.Key<String> COMPLETED_NODE_KEY = SerializableStorage.Key
+		.of("spring-ai-completed-node", String.class);
+
+	/**
+	 * The name of the storage key of the output of the last completed node, typed by the
+	 * output type of the node.
+	 */
+	private static final String COMPLETED_NODE_OUTPUT = "spring-ai-completed-node-output";
 
 	/**
 	 * The attribute holding the iteration budget of a run: the maximum number of node
@@ -129,9 +146,10 @@ public class GraphWalker<I, O> {
 		// or isolating theirs restore it when they pick up the resume state
 		var state = context.restoreResumeState(ResumeState.class);
 		if (state != null) {
-			var nodeName = state.getName();
-			currentNode = (Node<Object, Object>) this.graph.requireNode(nodeName);
 			if (state.hasChild()) {
+				String nodeName = state.getName();
+				Assert.state(nodeName != null, "The resume state of a graph with a child must name a node");
+				currentNode = (Node<Object, Object>) this.graph.requireNode(nodeName);
 				ResumeState child = state.getChild();
 				// Jump to that node, which walks a subgraph or runs a subagent, with the
 				// input it was started with, recorded in the child state. As soon as
@@ -145,8 +163,10 @@ public class GraphWalker<I, O> {
 				targetIsLeafNode = false;
 			}
 			else {
-				currentValue = jsonMapper.treeToValue(((NodeResumeState) state).getSerializedNodeOutput(),
-						jsonMapper.constructType(currentNode.getOutputType().getType()));
+				String nodeName = context.getStorage().getOrNull(COMPLETED_NODE_KEY);
+				Assert.state(nodeName != null, "The resume state of the graph has no completed node");
+				currentNode = (Node<Object, Object>) this.graph.requireNode(nodeName);
+				currentValue = context.getStorage().getOrNull(completedNodeOutputKey(currentNode));
 				Assert.notNull(currentValue, "reconstructed node output cannot be null");
 			}
 		}
@@ -180,12 +200,16 @@ public class GraphWalker<I, O> {
 
 			context.getPipeline().publish(new NodeStartedEvent(path, currentNode.getName(), currentValue));
 			try {
-				currentValue = context.getPipeline().intercept(NodeInterceptor.class, (node, val, ctx) -> {
+				Object output = context.getPipeline().intercept(NodeInterceptor.class, (node, val, ctx) -> {
 					if (!alreadyCountedBefore) {
 						countIteration(ctx);
 					}
 					return node.execute(val, ctx);
 				}).proceed(currentNode, currentValue, context);
+				context.getStorage().set(COMPLETED_NODE_KEY, currentNode.getName());
+				context.getStorage().set(completedNodeOutputKey(currentNode), output);
+				context.reportTurnProgress(currentNode.getName());
+				currentValue = output;
 			}
 			catch (RuntimeException ex) {
 				context.getPipeline().publish(new NodeFailedEvent(path, currentNode.getName(), currentValue, ex));
@@ -195,7 +219,13 @@ public class GraphWalker<I, O> {
 
 		}
 
+		context.getStorage().remove(COMPLETED_NODE_KEY);
+		context.getStorage().remove(SerializableStorage.Key.of(COMPLETED_NODE_OUTPUT, Object.class));
 		return (O) currentValue;
+	}
+
+	private static SerializableStorage.Key<Object> completedNodeOutputKey(Node<Object, Object> node) {
+		return SerializableStorage.Key.of(COMPLETED_NODE_OUTPUT, node.getOutputType());
 	}
 
 	/**

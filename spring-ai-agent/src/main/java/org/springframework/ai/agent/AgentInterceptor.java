@@ -25,10 +25,7 @@ package org.springframework.ai.agent;
  * Ordering is defined by {@link ExecutionPipeline#intercept(Class, Object)}.
  *
  * <p>
- * Interceptors run inline and propagate exceptions to the caller. With model streaming,
- * the model and tool call interceptors of the later rounds of a
- * {@link org.springframework.ai.agent.chatclient.ChatClientAgent ChatClientAgent} may run
- * on Reactor threads without the caller's thread-local state.
+ * Interceptors run inline and propagate exceptions to the caller.
  *
  * @author Eric Bottard
  * @author Sebastien Deleuze

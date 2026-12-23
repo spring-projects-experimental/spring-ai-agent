@@ -18,29 +18,20 @@ package org.springframework.ai.agent.chatclient;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
 
-import org.jspecify.annotations.Nullable;
-import reactor.core.publisher.Flux;
-
-import org.springframework.ai.agent.ExecutionContext;
-import org.springframework.ai.agent.ExecutionPipeline;
-import org.springframework.ai.agent.InteractionRequiredException;
-import org.springframework.ai.agent.RunException;
+import org.springframework.ai.agent.ModelExecutionContext;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
-import org.springframework.ai.chat.client.advisor.api.StreamAdvisor;
-import org.springframework.ai.chat.client.advisor.api.StreamAdvisorChain;
-import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.model.tool.ToolExecutionResult;
+import org.springframework.core.Ordered;
 
 /**
  * Advisor that records completed tool rounds and reports checkpoint boundaries.
@@ -53,44 +44,25 @@ import org.springframework.ai.model.tool.ToolExecutionResult;
  * @author Eric Bottard
  * @author Christian Tzolov
  */
-class CheckpointAdvisor implements CallAdvisor, StreamAdvisor {
+class CheckpointAdvisor implements CallAdvisor {
 
 	/**
-	 * Inside the tool loop, before {@link ModelEventsAdvisor}.
+	 * Inside the tool loop, before {@link ModelCallAdvisor}.
 	 */
-	public static final int DEFAULT_ORDER = ModelEventsAdvisor.DEFAULT_ORDER - 1;
+	public static final int DEFAULT_ORDER = Ordered.LOWEST_PRECEDENCE - 1001;
 
-	private final ExecutionContext context;
-
-	private final String step;
+	private final ModelExecutionContext context;
 
 	private int previousSize = -1;
 
-	/**
-	 * The assistant message requesting tool calls of the last model round, if any, set on
-	 * the {@code boundedElastic} threads of the later rounds with model streaming.
-	 */
-	private final AtomicReference<@Nullable AssistantMessage> toolCallRequest = new AtomicReference<>();
-
-	CheckpointAdvisor(ExecutionContext context, String step) {
+	CheckpointAdvisor(ModelExecutionContext context) {
 		this.context = context;
-		this.step = step;
 	}
 
 	@Override
 	public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
 		checkpoint(request);
-		ChatClientResponse response = chain.nextCall(request);
-		recordToolCallRequest(response);
-		return response;
-	}
-
-	@Override
-	public Flux<ChatClientResponse> adviseStream(ChatClientRequest request, StreamAdvisorChain chain) {
-		return Flux.defer(() -> {
-			checkpoint(request);
-			return chain.nextStream(request).doOnNext(this::recordToolCallRequest);
-		});
+		return chain.nextCall(request);
 	}
 
 	/**
@@ -100,9 +72,8 @@ class CheckpointAdvisor implements CallAdvisor, StreamAdvisor {
 	 * @param response the response of the turn
 	 */
 	void completeTurn(ChatResponse response) {
-		AssistantMessage request = this.toolCallRequest.getAndSet(null);
 		List<Generation> generations = response.getResults();
-		if (request == null || generations.isEmpty()
+		if (this.context.getPendingToolCallRequest() == null || generations.isEmpty()
 				|| !generations.stream().allMatch(CheckpointAdvisor::isReturnDirect)) {
 			return;
 		}
@@ -113,44 +84,26 @@ class CheckpointAdvisor implements CallAdvisor, StreamAdvisor {
 			String data = generation.getOutput().getText();
 			responses.add(new ToolResponse(id, name, (data != null ? data : "")));
 		}
-		appendRound(List.of(request, ToolResponseMessage.builder().responses(responses).build()));
+		completeRound(ToolResponseMessage.builder().responses(responses).build());
 	}
 
 	private static boolean isReturnDirect(Generation generation) {
 		return ToolExecutionResult.FINISH_REASON.equals(generation.getMetadata().getFinishReason());
 	}
 
-	private void recordToolCallRequest(ChatClientResponse response) {
-		ChatResponse chatResponse = response.chatResponse();
-		Generation result = (chatResponse != null ? chatResponse.getResult() : null);
-		this.toolCallRequest.set(result != null && result.getOutput().hasToolCalls() ? result.getOutput() : null);
-	}
-
 	private void checkpoint(ChatClientRequest request) {
 		List<Message> history = request.prompt().getInstructions();
 		if (this.previousSize >= 0 && history.size() > this.previousSize
-				&& history.get(history.size() - 1) instanceof ToolResponseMessage) {
-			appendRound(history.subList(this.previousSize, history.size()));
+				&& history.get(history.size() - 1) instanceof ToolResponseMessage results) {
+			completeRound(results);
 		}
 		this.previousSize = history.size();
 	}
 
-	private void appendRound(List<Message> round) {
-		this.context.getConversation().appendMessages(this.context, round);
-		reportTurnProgress(this.context.getPath());
-	}
-
-	private void reportTurnProgress(String path) {
-		ExecutionPipeline pipeline = this.context.getPipeline();
-		pipeline.invokeHooks(TurnHook.class, hook -> {
-			try {
-				hook.onTurnProgress(this.step, this.context);
-			}
-			catch (InteractionRequiredException ex) {
-				throw new RunException(this.context.getRunId(), ex);
-			}
-		});
-		pipeline.publish(new TurnProgressedEvent(path, this.step));
+	private void completeRound(ToolResponseMessage results) {
+		if (this.context.appendToolRound(results)) {
+			this.context.reportTurnProgress(ChatClientAgent.TOOL_ROUND);
+		}
 	}
 
 	@Override
