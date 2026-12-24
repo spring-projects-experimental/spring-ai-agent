@@ -50,6 +50,14 @@ import org.springframework.util.Assert;
  * call asking for a structured answer of that type unless it is {@code String}.
  *
  * <p>
+ * When every tool executed for a reply of the model
+ * {@link org.springframework.ai.tool.metadata.ToolMetadata#returnDirect() returns its
+ * result directly}, the {@value #SEND_TOOL_RESULT} node does not call the model: like
+ * with a {@code ChatClient}, the graph answers with the result of the first tool call, be
+ * it the message of its failure. That result is converted to the output type, so such
+ * tools must return JSON matching it, unless it is {@code String}.
+ *
+ * <p>
  * Without an input mapper, a {@code String} input is sent as is, and any other input
  * serialized as JSON with {@link JsonMapper#shared() the shared Jackson mapper}. The
  * input being data, the instructions of the agent must describe the task, which suits the

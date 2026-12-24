@@ -128,7 +128,8 @@ public final class AgentNodes {
 	}
 
 	/**
-	 * Create a node that sends tool results to the model and returns its reply.
+	 * Create a node that sends tool results to the model and returns its reply, unless
+	 * they are returned directly, the reply being then the result of the first tool call.
 	 * @see ModelExecutionContext#call(Message)
 	 */
 	public static Node<ToolResponseMessage, AssistantMessage> sendToolResults(String name) {

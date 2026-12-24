@@ -17,18 +17,23 @@
 package org.springframework.ai.agent;
 
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
 import org.springframework.ai.agent.model.SimpleModelAccessor;
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.ai.agent.tools.ToolsContext;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.function.FunctionToolCallback;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -121,6 +126,47 @@ class ModelExecutionContextTests {
 		assertThat(options.getTemperature()).isEqualTo(0.5);
 	}
 
+	@Test
+	void resultsOfToolsAllReturningDirectlyAreNotSentToTheModel() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply(toolCalls("book", "pay"));
+		ModelExecutionContext context = ModelExecutionContext.root(RunIdentification.random(),
+				TestContexts.EMPTY_PIPELINE, new SimpleModelAccessor(chatModel),
+				List.of(directTool("book"), directTool("pay"), this.search));
+		UserMessage question = new UserMessage("question");
+		AssistantMessage request = context.call(question);
+		ToolResponseMessage results = context.executeToolCalls(request.getToolCalls());
+
+		AssistantMessage reply = context.call(results);
+
+		// The result of the first tool call, as with a ChatClient
+		assertThat(reply.getText()).isEqualTo("\"book:flight\"");
+		assertThat(chatModel.getPrompts()).hasSize(1);
+		assertThat(context.getConversation().getMessages()).containsExactly(question, request, results, reply);
+	}
+
+	@Test
+	void resultsOfARoundWithAToolNotReturningDirectlyAreSentToTheModel() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply(toolCalls("book", "search")).reply("answer");
+		ModelExecutionContext context = ModelExecutionContext.root(RunIdentification.random(),
+				TestContexts.EMPTY_PIPELINE, new SimpleModelAccessor(chatModel),
+				List.of(directTool("book"), this.search));
+		UserMessage question = new UserMessage("question");
+		AssistantMessage request = context.call(question);
+		ToolResponseMessage results = context.executeToolCalls(request.getToolCalls());
+
+		AssistantMessage reply = context.call(results);
+
+		assertThat(reply.getText()).isEqualTo("answer");
+		assertThat(chatModel.lastPrompt().getInstructions()).containsExactly(question, request, results);
+	}
+
+	private static AssistantMessage toolCalls(String... toolNames) {
+		List<ToolCall> toolCalls = Stream.of(toolNames)
+			.map(toolName -> new ToolCall("call-" + toolName, "function", toolName, "\"flight\""))
+			.toList();
+		return AssistantMessage.builder().content("").properties(Map.of()).toolCalls(toolCalls).build();
+	}
+
 	private static ScriptedChatModel chatModel(ChatOptions defaultOptions) {
 		return new ScriptedChatModel() {
 			@Override
@@ -139,6 +185,14 @@ class ModelExecutionContextTests {
 		return FunctionToolCallback.builder(name, (String input) -> name + ":" + input)
 			.description("A tool")
 			.inputType(String.class)
+			.build();
+	}
+
+	private static ToolCallback directTool(String name) {
+		return FunctionToolCallback.builder(name, (String input) -> name + ":" + input)
+			.description("A tool returning its result directly")
+			.inputType(String.class)
+			.toolMetadata(ToolMetadata.builder().returnDirect(true).build())
 			.build();
 	}
 

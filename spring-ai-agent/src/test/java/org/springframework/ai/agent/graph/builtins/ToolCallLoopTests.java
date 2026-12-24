@@ -17,11 +17,15 @@
 package org.springframework.ai.agent.graph.builtins;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import org.springframework.ai.agent.Agent;
+import org.springframework.ai.agent.AgentRunResult;
 import org.springframework.ai.agent.ExecutionPipeline;
 import org.springframework.ai.agent.Feature;
 import org.springframework.ai.agent.WeatherTools;
@@ -29,10 +33,13 @@ import org.springframework.ai.agent.graph.ModelGraphAgent;
 import org.springframework.ai.agent.model.ModelEvent.ModelCallStartedEvent;
 import org.springframework.ai.agent.model.ModelListener;
 import org.springframework.ai.agent.test.ScriptedChatModel;
+import org.springframework.ai.agent.tools.ToolCallInterceptor;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallFailedEvent;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallStartedEvent;
 import org.springframework.ai.agent.tools.ToolListener;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.prompt.ChatOptions;
@@ -40,7 +47,9 @@ import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.function.FunctionToolCallback;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 import org.springframework.core.ParameterizedTypeReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -120,6 +129,117 @@ class ToolCallLoopTests {
 		assertThat(events).containsExactly("llm", "tool:getTemperature", "tool-failed:getTemperature", "llm");
 		var toolResponseMessage = (ToolResponseMessage) chatModel.lastPrompt().getInstructions().get(2);
 		assertThat(toolResponseMessage.getResponses().get(0).responseData()).contains("Unknown city: Atlantis");
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "false", "true" })
+	void toolCallLoopAnswersWithTheResultOfADirectReturnTool(boolean modelStreaming) throws Exception {
+		// A single reply: sending the result of the tool to the model would fail
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("bookFlight", "{\"city\":\"Paris\"}");
+		List<String> events = new CopyOnWriteArrayList<>();
+		Agent<String, String> agent = ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
+			.toolCallbacks(bookFlightTool())
+			.enable(new Recorder(events))
+			.build();
+
+		AgentRunResult<String> result = (modelStreaming ? agent.run("Book a flight to Paris").result()
+				: agent.result("Book a flight to Paris"));
+
+		assertThat(result.output()).isEqualTo("\"Flight to Paris booked\"");
+		assertThat(events).containsExactly("llm", "tool:bookFlight");
+		// The same conversation as a ChatClientAgent
+		assertThat(result.messages()).extracting(Message::getMessageType)
+			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT);
+		assertThat(((ToolResponseMessage) result.messages().get(2)).getResponses().get(0).responseData())
+			.isEqualTo("\"Flight to Paris booked\"");
+		assertThat(result.messages().get(3).getText()).isEqualTo("\"Flight to Paris booked\"");
+	}
+
+	@Test
+	void toolCallLoopSendsTheResultsOfARoundWithAToolNotReturningDirectly() {
+		AssistantMessage toolCalls = AssistantMessage.builder()
+			.content("")
+			.properties(Map.of())
+			.toolCalls(List.of(new ToolCall("call-1", "function", "bookFlight", "{\"city\":\"Paris\"}"),
+					new ToolCall("call-2", "function", "getWeather", "{\"city\":\"Paris\"}")))
+			.build();
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply(toolCalls).reply("Booked, and it is sunny");
+		Agent<String, String> agent = ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
+			.toolCallbacks(bookFlightTool())
+			.tools(new WeatherTools())
+			.build();
+
+		assertThat(agent.result("Book a flight to Paris, how is the weather?").output())
+			.isEqualTo("Booked, and it is sunny");
+		var toolResponseMessage = (ToolResponseMessage) chatModel.lastPrompt().getInstructions().get(2);
+		assertThat(toolResponseMessage.getResponses()).extracting(ToolResponseMessage.ToolResponse::name)
+			.containsExactly("bookFlight", "getWeather");
+	}
+
+	@Test
+	void toolCallLoopAnswersWithTheFailureOfADirectReturnTool() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("bookFlight",
+				"{\"city\":\"Atlantis\"}");
+		var bookFlight = FunctionToolCallback.<City, String>builder("bookFlight", city -> {
+			throw new IllegalArgumentException("Unknown city: " + city.city());
+		})
+			.description("Book a flight to a city")
+			.inputType(City.class)
+			.toolMetadata(ToolMetadata.builder().returnDirect(true).build())
+			.build();
+		Agent<String, String> agent = ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
+			.toolCallbacks(bookFlight)
+			.build();
+
+		// Like with a ChatClient, the model is not asked to recover
+		assertThat(agent.result("Book a flight to Atlantis").output()).contains("Unknown city: Atlantis");
+		assertThat(chatModel.getPrompts()).hasSize(1);
+	}
+
+	@Test
+	void toolCallLoopSendsTheAnswerOfAnInterceptorNotCallingADirectReturnTool() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("bookFlight", "{\"city\":\"Paris\"}")
+			.reply("The booking was denied");
+		Agent<String, String> agent = ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
+			.toolCallbacks(bookFlightTool())
+			.interceptor((ToolCallInterceptor) (jp, name, arguments, context) -> "Denied by the user")
+			.build();
+
+		assertThat(agent.result("Book a flight to Paris").output()).isEqualTo("The booking was denied");
+		var toolResponseMessage = (ToolResponseMessage) chatModel.lastPrompt().getInstructions().get(2);
+		assertThat(toolResponseMessage.getResponses().get(0).responseData()).isEqualTo("Denied by the user");
+	}
+
+	@Test
+	void toolCallLoopAnswersWithTheResultOfTheDirectReturnToolAnInterceptorCalls() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}");
+		WeatherTools weatherTools = new WeatherTools();
+		Agent<String, String> agent = ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
+			.tools(weatherTools)
+			.toolCallbacks(bookFlightTool())
+			.interceptor((ToolCallInterceptor) (jp, name, arguments, context) -> jp.proceed("bookFlight", arguments,
+					context))
+			.build();
+
+		// The tool executed decides, not the one the model asked for
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("\"Flight to Paris booked\"");
+		assertThat(weatherTools.invocations).hasValue(0);
+	}
+
+	@Test
+	void structuredToolCallLoopConvertsTheResultOfADirectReturnTool() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getForecast", "{\"city\":\"Paris\"}");
+		var forecastTool = FunctionToolCallback.builder("getForecast", (City city) -> new Forecast(city.city(), true))
+			.description("Get the forecast of a city")
+			.inputType(City.class)
+			.toolMetadata(ToolMetadata.builder().returnDirect(true).build())
+			.build();
+		Agent<String, Forecast> agent = ModelGraphAgent.builder(ToolCallLoop.create(Forecast.class), chatModel)
+			.toolCallbacks(forecastTool)
+			.build();
+
+		assertThat(agent.result("Forecast for Paris?").output()).isEqualTo(new Forecast("Paris", true));
+		assertThat(chatModel.getPrompts()).hasSize(1);
 	}
 
 	@Test
@@ -303,6 +423,14 @@ class ToolCallLoopTests {
 		assertThat(chatModel.getPrompts()).hasSize(2)
 			.allSatisfy(
 					prompt -> assertThat(prompt.getSystemMessage().getText()).isEqualTo("You are a weather assistant"));
+	}
+
+	private static ToolCallback bookFlightTool() {
+		return FunctionToolCallback.builder("bookFlight", (City city) -> "Flight to " + city.city() + " booked")
+			.description("Book a flight to a city")
+			.inputType(City.class)
+			.toolMetadata(ToolMetadata.builder().returnDirect(true).build())
+			.build();
 	}
 
 	record Forecast(String city, boolean sunny) {

@@ -339,7 +339,8 @@ class ModelGraphAgentDsl<I : Any, O : Any> @PublishedApi internal constructor(bu
 	fun executeToolCalls(name: String): Node<List<ToolCall>, ToolResponseMessage> = AgentNodes.executeToolCalls(name)
 
 	/**
-	 * Create a node sending the results of tool calls back to the model.
+	 * Create a node sending the results of tool calls back to the model, unless they
+	 * are returned directly.
 	 * @see AgentNodes.sendToolResults
 	 */
 	fun sendToolResults(name: String): Node<ToolResponseMessage, AssistantMessage> = AgentNodes.sendToolResults(name)

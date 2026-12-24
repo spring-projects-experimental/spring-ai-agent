@@ -19,6 +19,7 @@ package org.springframework.ai.agent.tools;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.jspecify.annotations.Nullable;
 
@@ -123,6 +124,9 @@ public class ToolsContext {
 	 * failing, is published as a {@link ToolCallFailedEvent}, then turned into the result
 	 * sent to the model, like a {@code ChatClient} does by default, so the model can
 	 * recover. Other exceptions fail the call.
+	 * <p>
+	 * The result tells whether the tool executed returns its result directly, see
+	 * {@link ToolResult#returnDirect()}.
 	 * @throws IllegalStateException if no tool has the name the interceptors proceed with
 	 */
 	public ToolResult executeToolCall(ToolCall toolCall, ExecutionContext context) {
@@ -130,29 +134,37 @@ public class ToolsContext {
 		// Some model providers supply no id, which Spring AI can turn into an empty one
 		@Nullable String id = StringUtils.hasText(toolCall.id()) ? toolCall.id() : null;
 		context.getPipeline().publish(new ToolCallStartedEvent(path, id, toolCall.name(), toolCall.arguments()));
+		AtomicBoolean returnDirect = new AtomicBoolean();
 		String result;
 		try {
 			result = context.getPipeline()
-				.intercept(ToolCallInterceptor.class, this::call)
+				.intercept(ToolCallInterceptor.class,
+						(name, arguments, ctx) -> call(name, arguments, ctx, returnDirect))
 				.proceed(toolCall.name(), toolCall.arguments(), context);
 		}
 		catch (RuntimeException ex) {
 			context.getPipeline().publish(new ToolCallFailedEvent(path, id, toolCall.name(), toolCall.arguments(), ex));
 			if (ex instanceof ToolExecutionException toolEx) {
-				return new ToolResult(toolCall, exceptionProcessor.process(toolEx));
+				return new ToolResult(toolCall, exceptionProcessor.process(toolEx), returnDirect.get());
 			}
 			throw ex;
 		}
 		context.getPipeline()
 			.publish(new ToolCallCompletedEvent(path, id, toolCall.name(), toolCall.arguments(), result));
-		return new ToolResult(toolCall, result);
+		return new ToolResult(toolCall, result, returnDirect.get());
 	}
 
-	private String call(String name, String arguments, ExecutionContext context) {
+	/**
+	 * Call the tool with the given name, the end of the chain of interceptors.
+	 * @param returnDirect set to whether the tool returns its result directly, so that
+	 * the tool executed decides, and not the one the model asked for
+	 */
+	private String call(String name, String arguments, ExecutionContext context, AtomicBoolean returnDirect) {
 		ToolCallback tcb = this.toolCallbackResolver.resolve(name);
 		if (tcb == null) {
 			throw new IllegalStateException("Tool Callback could not be resolved: " + name);
 		}
+		returnDirect.set(tcb.getToolMetadata().returnDirect());
 		ToolContext toolContext = new ToolContext(Map.of());
 		return (tcb instanceof AttributeAwareToolCallback callback
 				? callback.call(arguments, toolContext, new ContextAttributes(context))

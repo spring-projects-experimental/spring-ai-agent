@@ -27,8 +27,12 @@ import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
  * @param toolCall the tool call requested by the model
  * @param result the result of the tool, as returned by its
  * {@link org.springframework.ai.tool.ToolCallback}, typically already serialized as JSON
+ * @param returnDirect whether the tool executed for the call
+ * {@link org.springframework.ai.tool.metadata.ToolMetadata#returnDirect() returns its
+ * result directly} to the caller instead of the model, {@code false} if no tool was
+ * executed, an interceptor answering in its place
  */
-public record ToolResult(ToolCall toolCall, String result) {
+public record ToolResult(ToolCall toolCall, String result, boolean returnDirect) {
 
 	/**
 	 * Return the identifier of the tool call.

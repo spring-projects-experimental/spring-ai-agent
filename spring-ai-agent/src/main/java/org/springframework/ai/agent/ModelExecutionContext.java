@@ -18,6 +18,7 @@ package org.springframework.ai.agent;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -30,6 +31,7 @@ import org.springframework.ai.agent.model.ModelEvent.ModelCallFailedEvent;
 import org.springframework.ai.agent.model.ModelEvent.ModelCallStartedEvent;
 import org.springframework.ai.agent.model.ModelEvent.ModelFrameEvent;
 import org.springframework.ai.agent.model.StructuredResponse;
+import org.springframework.ai.agent.tools.ToolResult;
 import org.springframework.ai.agent.tools.ToolsContext;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
@@ -64,6 +66,11 @@ import org.springframework.util.Assert;
  * @see org.springframework.ai.agent.model.ModelEvent
  */
 public final class ModelExecutionContext extends ExecutionContext {
+
+	/**
+	 * The metadata entry of the results of tool calls returned directly.
+	 */
+	private static final String RETURN_DIRECT_METADATA = "returnDirect";
 
 	private final ModelAccessor modelAccessor;
 
@@ -208,6 +215,11 @@ public final class ModelExecutionContext extends ExecutionContext {
 	 * <p>
 	 * Append the message and reply to the conversation together after a successful model
 	 * response.
+	 * <p>
+	 * The results of tool calls are not sent to the model when
+	 * {@link #executeToolCalls(List)} marked them as returned directly: like with a
+	 * {@code ChatClient}, the reply is then the result of the first tool call, be it the
+	 * message of its failure, appended to the conversation after the results.
 	 */
 	public AssistantMessage call(Message message) {
 		return doCall(message, null);
@@ -227,6 +239,10 @@ public final class ModelExecutionContext extends ExecutionContext {
 	 * Tools remain available. Format instructions are sent to the model without being
 	 * stored in the conversation. The converted value is absent when the reply contains
 	 * tool calls.
+	 * <p>
+	 * The results of tool calls returned directly are converted in place of a reply of
+	 * the model, see {@link #call(Message)}, so their tools must return JSON matching the
+	 * output type.
 	 */
 	public <T> StructuredResponse<T> callStructured(Message message, ParameterizedTypeReference<T> outputType) {
 		BeanOutputConverter<T> converter = new BeanOutputConverter<>(outputType);
@@ -252,6 +268,9 @@ public final class ModelExecutionContext extends ExecutionContext {
 	// TODO: refactor, as this method mixes too many concerns: prompt building, model call
 	// interception, streaming aggregation, event publication and conversation update
 	private AssistantMessage doCall(@Nullable Message message, @Nullable String format) {
+		if (message instanceof ToolResponseMessage results && isReturnDirect(results)) {
+			return replyWithToolResult(results);
+		}
 		String path = getPath();
 		List<Message> messages = new ArrayList<>(getConversation().getMessages());
 		if (message != null) {
@@ -289,6 +308,21 @@ public final class ModelExecutionContext extends ExecutionContext {
 		getPipeline().publish(new ModelCallCompletedEvent(path, prompt, response));
 		AssistantMessage reply = response.getResult().getOutput();
 		getConversation().appendMessages(this, (message != null) ? List.of(message, reply) : List.of(reply));
+		return reply;
+	}
+
+	private static boolean isReturnDirect(ToolResponseMessage results) {
+		return Boolean.TRUE.equals(results.getMetadata().get(RETURN_DIRECT_METADATA));
+	}
+
+	/**
+	 * Reply with the result of the first tool call, as a {@code ChatClient} does with the
+	 * first generation of a round returning directly, and append the results and the
+	 * reply to the conversation as a single update.
+	 */
+	private AssistantMessage replyWithToolResult(ToolResponseMessage results) {
+		AssistantMessage reply = new AssistantMessage(results.getResponses().get(0).responseData());
+		getConversation().appendMessages(this, List.of(results, reply));
 		return reply;
 	}
 
@@ -330,13 +364,26 @@ public final class ModelExecutionContext extends ExecutionContext {
 	 * appended to the conversation, use {@link #call(Message)} to send it. Tools can get
 	 * the attributes of this context by implementing
 	 * {@link org.springframework.ai.agent.tools.AttributeAwareToolCallback}.
+	 * <p>
+	 * As with a {@code ChatClient}, the results are returned directly when every call
+	 * executed a tool
+	 * {@link org.springframework.ai.tool.metadata.ToolMetadata#returnDirect() returning
+	 * its result directly}: they are then marked with a {@code returnDirect} metadata
+	 * entry, kept by checkpoints, and {@link #call(Message)} replies with them instead of
+	 * calling the model.
 	 */
 	public ToolResponseMessage executeToolCalls(List<ToolCall> toolCalls) {
-		List<ToolResponse> responses = toolCalls.stream()
+		List<ToolResult> results = toolCalls.stream()
 			.map(toolCall -> this.toolsContext.executeToolCall(toolCall, this))
+			.toList();
+		List<ToolResponse> responses = results.stream()
 			.map(tr -> new ToolResponse(tr.id(), tr.name(), tr.result()))
 			.toList();
-		return ToolResponseMessage.builder().responses(responses).build();
+		ToolResponseMessage.Builder builder = ToolResponseMessage.builder().responses(responses);
+		if (!results.isEmpty() && results.stream().allMatch(ToolResult::returnDirect)) {
+			builder.metadata(Map.of(RETURN_DIRECT_METADATA, true));
+		}
+		return builder.build();
 	}
 
 	/**

@@ -82,6 +82,9 @@ import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.function.FunctionToolCallback;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 import org.springframework.core.ParameterizedTypeReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -287,6 +290,44 @@ class CheckpointFeatureTests {
 
 		// Running the completed run again starts from scratch
 		assertThat(agent.result(0, e.getRunId()).output()).isEqualTo(2);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "memory", "file" })
+	void toolCallLoopResumesWithTheResultOfADirectReturnTool(String kind, @TempDir File dir) {
+		CheckpointStore checkpointStore = (kind.equals("file") ? new FileCheckpointStore(dir)
+				: new InMemoryCheckpointStore());
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("bookFlight", "{\"city\":\"Paris\"}");
+		AtomicInteger bookings = new AtomicInteger();
+		ToolCallback bookFlight = FunctionToolCallback.builder("bookFlight", (Map<String, String> input) -> {
+			bookings.incrementAndGet();
+			return "Flight to " + input.get("city") + " booked";
+		}).description("Book a flight to a city").inputType(new ParameterizedTypeReference<Map<String, String>>() {
+		}).toolMetadata(ToolMetadata.builder().returnDirect(true).build()).build();
+		AtomicBoolean fail = new AtomicBoolean(true);
+		Agent<String, String> agent = ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
+			.toolCallbacks(bookFlight)
+			.enable(new CheckpointFeature(checkpointStore))
+			.interceptor((NodeInterceptor) (jp, node, input, context) -> {
+				if (node.getName().equals(ToolCallLoop.SEND_TOOL_RESULT) && fail.getAndSet(false)) {
+					throw new IllegalStateException("simulated crash");
+				}
+				return jp.proceed(node, input, context);
+			})
+			.build();
+		RunException e = assertThatExceptionOfType(RunException.class)
+			.isThrownBy(() -> agent.result("Book a flight to Paris"))
+			.withStackTraceContaining("simulated crash")
+			.actual();
+
+		AgentRunResult<String> result = agent.result("Book a flight to Paris", e.getRunId());
+
+		// The flight is not booked again, and its booking is still not sent to the model
+		assertThat(result.output()).isEqualTo("\"Flight to Paris booked\"");
+		assertThat(bookings).hasValue(1);
+		assertThat(chatModel.getPrompts()).hasSize(1);
+		assertThat(result.messages()).extracting(Message::getMessageType)
+			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT);
 	}
 
 	@Test
