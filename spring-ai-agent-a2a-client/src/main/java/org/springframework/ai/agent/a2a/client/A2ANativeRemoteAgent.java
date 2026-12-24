@@ -104,6 +104,8 @@ import org.springframework.util.MimeTypeUtils;
  */
 public class A2ANativeRemoteAgent extends AbstractAgent<List<Part<?>>, List<Artifact>> implements AutoCloseable {
 
+	private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
 	private static final ParameterizedTypeReference<List<Part<?>>> PARTS = new ParameterizedTypeReference<>() {
 	};
 
@@ -247,7 +249,7 @@ public class A2ANativeRemoteAgent extends AbstractAgent<List<Part<?>>, List<Arti
 			return new org.springframework.ai.chat.messages.part.TextPart(tp.text(), null, Collections.emptyMap());
 		}
 		else if (a2a instanceof DataPart dp) {
-			var json = new ObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(dp.data());
+			var json = OBJECT_MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(dp.data());
 			return new org.springframework.ai.chat.messages.part.TextPart(json, null, Collections.emptyMap());
 		}
 		else {

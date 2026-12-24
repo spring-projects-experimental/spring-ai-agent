@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.BiFunction;
+import java.util.regex.Pattern;
 
 import org.a2aproject.sdk.spec.Artifact;
 import org.a2aproject.sdk.spec.DataPart;
@@ -68,6 +69,8 @@ import org.springframework.util.Assert;
  * @author Ilayaperumal Gopinathan
  */
 public class ConvertingAgentBuilder<I, O> extends AbstractAgentBuilder<ConvertingAgentBuilder<I, O>> {
+
+	private static final Pattern URI_SCHEME_PATTERN = Pattern.compile("[a-zA-Z][a-zA-Z0-9+.-]*");
 
 	private static final JsonMapper JSON_MAPPER = new JsonMapper();
 
@@ -267,7 +270,7 @@ public class ConvertingAgentBuilder<I, O> extends AbstractAgentBuilder<Convertin
 	// Base64 data never contains a colon, so a scheme prefix marks a URI.
 	private static boolean isUri(String value) {
 		int colon = value.indexOf(':');
-		return colon > 0 && value.substring(0, colon).matches("[a-zA-Z][a-zA-Z0-9+.-]*");
+		return colon > 0 && URI_SCHEME_PATTERN.matcher(value.substring(0, colon)).matches();
 	}
 
 }
