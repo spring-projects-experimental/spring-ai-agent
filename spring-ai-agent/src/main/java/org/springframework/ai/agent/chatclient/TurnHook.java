@@ -23,12 +23,13 @@ import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunException;
 
 /**
- * Hook for checkpointing completed tool rounds of a {@link ChatClientAgent}.
+ * Hook for checkpointing a turn of an agent at the points it can be resumed from.
  *
  * <p>
- * Invoked at any nesting level after the conversation is updated and before
- * {@link TurnProgressedEvent} is published. Hook failures prevent publication;
- * {@link InteractionRequiredException} is wrapped in {@link RunException}.
+ * Invoked at any nesting level when the turn reaches such a point, after the conversation
+ * and the storage are updated and before {@link TurnProgressedEvent} is published. Hook
+ * failures prevent publication; {@link InteractionRequiredException} is wrapped in
+ * {@link RunException}.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard
