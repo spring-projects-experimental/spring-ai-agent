@@ -102,7 +102,13 @@ public class ExecutionContext {
 
 	private final String path;
 
+	/**
+	 * What is left to resume from, held by the root context: the pending state, the path
+	 * of the context it is the one of, and the resume value.
+	 */
 	private @Nullable ResumeState resumeState;
+
+	private String resumePath = "";
 
 	private @Nullable Object resumeValue;
 
@@ -178,8 +184,6 @@ public class ExecutionContext {
 		this.modelStreaming = parent.modelStreaming;
 		this.parent = parent;
 		this.root = parent.root;
-		this.resumeState = parent.resumeState;
-		parent.resumeState = null;
 		this.attributes.putAll(propagatedAttributes);
 		this.propagatedAttributeKeys = Set.copyOf(propagatedAttributes.keySet());
 	}
@@ -320,11 +324,14 @@ public class ExecutionContext {
 	 * Report that a step of the turn of the agent of this context completed, reaching a
 	 * point the turn can be resumed from, once its conversation and storage are updated:
 	 * invoke the {@link TurnHook turn hooks}, then publish a {@link TurnProgressedEvent}.
+	 * A resumed run got past the point it resumed from, so what the step left of the
+	 * resume state and value is discarded.
 	 * @param step the name of the completed step, see {@link TurnProgressedEvent#step()}
 	 * @throws RunException wrapping the {@link InteractionRequiredException} thrown by a
 	 * hook, which does not interrupt the run
 	 */
 	public void reportTurnProgress(String step) {
+		completeResumption();
 		this.pipeline.invokeHooks(TurnHook.class, hook -> {
 			try {
 				hook.onTurnProgress(step, this);
@@ -513,14 +520,28 @@ public class ExecutionContext {
 				() -> "The resume state can only be set on a root context, not on the context at path '%s'"
 					.formatted(getPath()));
 		this.resumeState = resumeState;
+		this.resumePath = this.path;
 	}
 
 	/**
-	 * Whether a resume state is pending on this context, set by a feature or handed over
-	 * by the parent context.
+	 * Whether a resume state is pending for this context, set by a feature or restored
+	 * with the one of the parent context.
 	 */
 	boolean hasResumeState() {
-		return this.resumeState != null;
+		return this.root.resumeState != null && this.path.equals(this.root.resumePath);
+	}
+
+	/**
+	 * Discard what is left to resume from, so that no later step gets it, unless the
+	 * context to resume was not reached yet, when this context is the one of another
+	 * agent, like one run by an interceptor, or of a parallel branch.
+	 */
+	private void completeResumption() {
+		boolean reached = (this.root.resumeState == null || this.root.resumePath.startsWith(this.path));
+		if (reached && getAttribute(ParallelExecution.BRANCH) == null) {
+			this.root.resumeState = null;
+			this.root.resumeValue = null;
+		}
 	}
 
 	/**
@@ -538,26 +559,27 @@ public class ExecutionContext {
 	 * one, storage, and usage, if present.
 	 * <p>
 	 * The {@link ParentResumeState#getChild() child state}, the one of the next nesting
-	 * level, becomes the pending state, transferred to the next nested context, of a
-	 * subgraph or of a subagent. This allows agents to resume at any nesting depth.
+	 * level, becomes the pending state, for the nested context of its
+	 * {@link ParentResumeState#getChildName() name}, of a subgraph or of a subagent. This
+	 * allows agents to resume at any nesting depth.
 	 * @return the consumed resume state, a {@link ParentResumeState} if there is a nested
 	 * context to resume in, or {@code null} if there is no pending resume state
 	 * @throws IllegalStateException if the pending resume state is not of the given type
 	 */
 	public <S extends ResumeState> @Nullable S restoreResumeState(Class<S> type) {
-		ResumeState pending = this.resumeState;
-		if (pending == null) {
+		ResumeState pending = this.root.resumeState;
+		if (pending == null || !hasResumeState()) {
 			return null;
 		}
 		Assert.state(type.isInstance(pending),
 				() -> "The resume state of the context at path '%s' of run %s is a %s, not a %s: %s".formatted(
 						getPath(), this.runId, pending.getClass().getSimpleName(), type.getSimpleName(), pending));
 		S state = type.cast(pending);
-		this.resumeState = null;
+		this.root.resumeState = null;
 		restoreFrom(state);
-		// Transferred to the next nested context by the constructor
 		if (state instanceof ParentResumeState parentState) {
-			this.resumeState = parentState.getChild();
+			this.root.resumeState = parentState.getChild();
+			this.root.resumePath = this.path + parentState.getChildName() + "/";
 		}
 		return state;
 	}
@@ -590,7 +612,7 @@ public class ExecutionContext {
 	@Override
 	public String toString() {
 		return "%s@%s[p=\"%s\", rs=%s]".formatted(getClass().getSimpleName(), System.identityHashCode(this),
-				this.getPath(), this.resumeState);
+				this.getPath(), hasResumeState() ? this.root.resumeState : null);
 	}
 
 }

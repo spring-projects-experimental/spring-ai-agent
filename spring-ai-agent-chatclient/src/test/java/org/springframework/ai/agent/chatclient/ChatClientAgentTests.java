@@ -712,7 +712,8 @@ class ChatClientAgentTests {
 	@ValueSource(booleans = { false, true })
 	void toolCallRequestIsReportedPendingThenAppendedWithItsRound(boolean modelStreaming) throws Exception {
 		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
-			.reply("Sunny in Paris");
+			.replyWithToolCall("getWeather", "{\"city\":\"Lyon\"}")
+			.reply("Sunny in Paris and Lyon");
 		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build();
 		List<String> steps = new CopyOnWriteArrayList<>();
 		Agent<String, String> agent = ChatClientAgent.builder(chatClient).hook((TurnHook) (step, context) -> {
@@ -726,12 +727,16 @@ class ChatClientAgentTests {
 			steps.add("%s pending=%s conversation=%s".formatted(step, pending, messages));
 		}).build();
 
-		AgentRunResult<String> result = (modelStreaming ? agent.run("Weather in Paris?").result()
-				: agent.result("Weather in Paris?"));
+		AgentRunResult<String> result = (modelStreaming ? agent.run("Weather in Paris and Lyon?").result()
+				: agent.result("Weather in Paris and Lyon?"));
 
-		assertThat(result.output()).isEqualTo("Sunny in Paris");
+		assertThat(result.output()).isEqualTo("Sunny in Paris and Lyon");
+		// A tool call alone in its round is not reported on its own, including after a
+		// previous round
 		assertThat(steps).containsExactly("tool-call-request pending=getWeather conversation=[USER]",
-				"tool-round pending=none conversation=[USER, ASSISTANT, TOOL]");
+				"tool-round pending=none conversation=[USER, ASSISTANT, TOOL]",
+				"tool-call-request pending=getWeather conversation=[USER, ASSISTANT, TOOL]",
+				"tool-round pending=none conversation=[USER, ASSISTANT, TOOL, ASSISTANT, TOOL]");
 	}
 
 	@ParameterizedTest

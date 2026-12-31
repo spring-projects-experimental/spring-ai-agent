@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -181,17 +182,39 @@ class SessionCheckpointingTests {
 	}
 
 	@Test
-	void failedRunResumesWithAValueToo() {
-		AtomicReference<@Nullable Runnable> during = new AtomicReference<>(() -> {
-			throw new IllegalStateException("simulated failure");
-		});
-		this.chatModel.reply("Paris is lovely");
-		Agent<String, String> agent = tripAgent(during);
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("I am going to Paris", RUN));
+	void answerIsRefusedWhenTheRunFailedBeforeAskingItsQuestion() {
+		AtomicBoolean failing = new AtomicBoolean(true);
+		Agent<String, String> agent = paymentAgent(failing);
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("invoice", RUN));
 
-		during.set(null);
-		assertThat(agent.resumeResult(RUN, "go on").output()).isEqualTo("Paris is lovely");
-		assertThat(this.executed).containsExactly("review", "review", "publish");
+		failing.set(false);
+		assertNotWaitingForAnAnswer(agent);
+		assertThat(this.executed).containsExactly("prepare", "draft");
+
+		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("invoice", RUN))
+			.satisfies(ex -> assertThat(ex.getPayload()).isEqualTo("Pay the invoice?"));
+		assertThat(agent.resumeResult(RUN, "yes").output()).isEqualTo("yes");
+		assertThat(this.executed).containsExactly("prepare", "draft", "draft", "pay");
+	}
+
+	@Test
+	void answerIsRefusedWhenTheRunFailedAfterTheAnsweredStep() {
+		AtomicBoolean failing = new AtomicBoolean(true);
+		Node<String, String> confirm = AgentNodes.interrupt("confirm", String.class, String.class,
+				destination -> "Go to " + destination + "?");
+		Agent<String, String> agent = GraphAgent
+			.builder(Graph.sequence(step("prepare", null)).then(confirm).then(paymentGraph(failing)).build())
+			.enable(checkpointing(this.sessions))
+			.build();
+		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("Paris", RUN));
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.resumeResult(RUN, "yes"));
+
+		failing.set(false);
+		// Otherwise the answer would be the one to the next question
+		assertNotWaitingForAnAnswer(agent);
+
+		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("Paris", RUN))
+			.satisfies(ex -> assertThat(ex.getPayload()).isEqualTo("Pay the yes?"));
 	}
 
 	@Test
@@ -251,7 +274,7 @@ class SessionCheckpointingTests {
 	}
 
 	@Test
-	void answerIsSentAgainOnceTheResumedRunFailed() {
+	void questionIsAskedAgainOnceTheAnsweredStepFailed() {
 		this.chatModel.replyWithToolCall("getWeather", "{\"city\":\"Paris\"}").reply("Sunny in Paris");
 		Agent<String, String> failing = approvalAgent(() -> {
 			throw new IllegalStateException("simulated failure");
@@ -259,10 +282,13 @@ class SessionCheckpointingTests {
 		assertThatExceptionOfType(InteractionRequiredException.class)
 			.isThrownBy(() -> failing.result("Weather in Paris?", RUN));
 		assertThatExceptionOfType(RunException.class).isThrownBy(() -> failing.resumeResult(RUN, "approved"));
-		// The session does not wait for an answer anymore
 		assertThat(this.turns.status("trip-1").stopReason()).isEqualTo(StopReason.ERROR);
 
-		assertThat(approvalAgent(null).resumeResult(RUN, "approved").output()).isEqualTo("Sunny in Paris");
+		Agent<String, String> agent = approvalAgent(null);
+		assertNotWaitingForAnAnswer(agent);
+		assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("Weather in Paris?", RUN));
+		assertThat(agent.resumeResult(RUN, "approved").output()).isEqualTo("Sunny in Paris");
 		assertThat(this.weatherTools.invocations).hasValue(1);
 	}
 
@@ -638,6 +664,45 @@ class SessionCheckpointingTests {
 			.havingCause()
 			.withMessageContaining("has nothing to resume");
 		assertThat(this.sessions.getEvents(runId.sessionId())).isEqualTo(events);
+	}
+
+	private void assertNotWaitingForAnAnswer(Agent<?, ?> agent) {
+		List<SessionEvent> events = this.sessions.getEvents("trip-1");
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.resumeResult(RUN, "yes"))
+			.havingCause()
+			.isInstanceOf(IllegalStateException.class)
+			.withMessageContaining("is not parked on a question");
+		assertThat(this.sessions.getEvents("trip-1")).isEqualTo(events);
+	}
+
+	/**
+	 * An agent executing the {@code prepare} node, then the {@link #paymentGraph}.
+	 */
+	private Agent<String, String> paymentAgent(AtomicBoolean failing) {
+		return GraphAgent.builder(Graph.sequence(step("prepare", null)).then(paymentGraph(failing)).build())
+			.enable(checkpointing(this.sessions))
+			.build();
+	}
+
+	/**
+	 * A subgraph executing the {@code draft} node, which can fail, then asking whether to
+	 * execute the {@code pay} one.
+	 */
+	private Node<String, String> paymentGraph(AtomicBoolean failing) {
+		Node<String, String> approve = AgentNodes.interrupt("approve", String.class, String.class,
+				invoice -> "Pay the " + invoice + "?");
+		return AgentNodes.subgraph("payment",
+				Graph.sequence(step("draft", failing)).then(approve).then(step("pay", null)).build());
+	}
+
+	private Node<String, String> step(String name, @Nullable AtomicBoolean failing) {
+		return AgentNodes.builder(name).inputType(String.class).outputType(String.class).action(text -> {
+			this.executed.add(name);
+			if (failing != null && failing.get()) {
+				throw new IllegalStateException("simulated failure");
+			}
+			return text;
+		}).build();
 	}
 
 	/**

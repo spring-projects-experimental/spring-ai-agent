@@ -105,24 +105,18 @@ final class CheckpointHook implements RunHook, TurnHook {
 	}
 
 	/**
-	 * Hold the session for a run called without input, without writing anything if it has
-	 * nothing to resume.
+	 * Hold the session for a run called with an answer, without writing anything if it
+	 * has nothing to resume, or if its session does not wait for this answer.
 	 */
 	private TurnStatus resumeTurn(RunIdentification runId) {
 		Assert.state(CheckpointEvents.findState(this.sessionService, runId) != null,
 				() -> "Run " + runId + " has nothing to resume");
-		if (this.turnService.status(runId.sessionId()).isParked()) {
-			// TODO: Record the answer, once run hooks can access the resume value
-			return this.turnService.resume(runId.sessionId(), runId.runId(), null, null, (current, next) -> {
-				Assert.state(runId.runId().equals(current.runId()),
-						() -> "Session '" + runId.sessionId() + "' waits for the answer to another run than " + runId);
-				return List.of();
-			});
-		}
-		// The run failed or was stopped, possibly after a first answer, so its session
-		// does not wait for one. Unlike a restart, this is refused while the run
-		// executes, so that an answer sent twice is not executed twice
-		return this.turnService.start(runId.sessionId(), runId.runId());
+		// TODO: Record the answer, once run hooks can access the resume value
+		return this.turnService.resume(runId.sessionId(), runId.runId(), null, null, (current, next) -> {
+			Assert.state(runId.runId().equals(current.runId()),
+					() -> "Session '" + runId.sessionId() + "' waits for the answer to another run than " + runId);
+			return List.of();
+		});
 	}
 
 	@Override

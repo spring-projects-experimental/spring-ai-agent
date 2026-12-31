@@ -45,13 +45,14 @@ class ParentResumeStateTests {
 	}
 
 	@Test
-	void restoringAParentStateLeavesItsChildPending() {
+	void restoringAParentStateLeavesItsChildPendingForTheContextOfItsName() {
 		ExecutionContext context = TestContexts.root();
 		context
 			.setResumeState(new ParentResumeState(List.of(), Map.of(), null, NullNode.instance, "child", this.child));
 
 		assertThat(context.restoreResumeState(ResumeState.class)).isInstanceOf(ParentResumeState.class);
-		assertThat(context.restoreResumeState(ResumeState.class)).isSameAs(this.child);
+		assertThat(context.nested("other").restoreResumeState(ResumeState.class)).isNull();
+		assertThat(context.nested("child").restoreResumeState(ResumeState.class)).isSameAs(this.child);
 		assertThat(context.hasResumeState()).isFalse();
 	}
 

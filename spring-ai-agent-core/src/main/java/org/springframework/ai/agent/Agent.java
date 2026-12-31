@@ -213,8 +213,8 @@ public interface Agent<I, O> {
 	 * @return the result of the run
 	 * @throws IllegalStateException if the agent has no feature making runs
 	 * {@link ExecutionPipeline.Builder#resumable() resumable}
-	 * @throws RunException if the run fails, including when it has nothing to resume
-	 * from, its cause being an {@link IllegalStateException}
+	 * @throws RunException if the run fails, including when it has nothing to resume from
+	 * or does not wait for a value, its cause being an {@link IllegalStateException}
 	 * @throws InteractionRequiredException if the agent requires another human
 	 * interaction
 	 * @see #resumeRun(RunIdentification, Object, boolean)

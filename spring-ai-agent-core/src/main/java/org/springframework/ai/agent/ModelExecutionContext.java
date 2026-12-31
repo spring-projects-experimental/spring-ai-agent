@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
@@ -56,6 +57,7 @@ import org.springframework.ai.tool.execution.ToolExecutionException;
 import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.util.Assert;
+import org.springframework.util.StringUtils;
 
 /**
  * {@link ExecutionContext} with model and tool execution support.
@@ -87,10 +89,24 @@ import org.springframework.util.Assert;
 public final class ModelExecutionContext extends ExecutionContext {
 
 	/**
+	 * The name of the {@link TurnProgressedEvent#step() step} completed by a tool call
+	 * followed by another one in its round, reported before executing the next one.
+	 */
+	private static final String TOOL_CALL = "tool-call";
+
+	/**
 	 * The reply of the model requesting the tool calls of the round in progress.
 	 */
 	private static final SerializableStorage.Key<AssistantMessage> PENDING_TOOL_CALL_REQUEST = SerializableStorage.Key
 		.of(ModelExecutionContext.class.getName() + ".pendingToolCallRequest", AssistantMessage.class);
+
+	/**
+	 * The tool calls of the round in progress already completed, in the storage of the
+	 * context completing them, removed with the pending request.
+	 */
+	private static final SerializableStorage.Key<List<CompletedToolCall>> COMPLETED_TOOL_CALLS = SerializableStorage.Key
+		.of(ModelExecutionContext.class.getName() + ".completedToolCalls", new ParameterizedTypeReference<>() {
+		});
 
 	/**
 	 * The result of a tool call whose result was never sent.
@@ -106,6 +122,23 @@ public final class ModelExecutionContext extends ExecutionContext {
 	private final ToolsContext toolsContext;
 
 	private final @Nullable String instructions;
+
+	/**
+	 * The tool calls completed before the run resumed and not replayed yet, {@code null}
+	 * until this context completes a tool call.
+	 */
+	private @Nullable List<CompletedToolCall> toolCallsToReplay;
+
+	/**
+	 * Whether this context completed a tool call not {@link #TOOL_CALL reported} yet.
+	 */
+	private boolean toolCallToReport;
+
+	/**
+	 * Whether the pending tool call request was made since the last step reported on this
+	 * context, in which case a resumed run calls the model again.
+	 */
+	private boolean toolCallsRequestedByCurrentStep;
 
 	private ModelExecutionContext(RunIdentification runId, ExecutionPipeline pipeline, boolean modelStreaming,
 			ModelAccessor modelAccessor, ToolsContext toolsContext, @Nullable String instructions) {
@@ -374,12 +407,19 @@ public final class ModelExecutionContext extends ExecutionContext {
 				getConversation().appendMessages(this, sentMessages);
 			}
 			pendingToolCallRequestStorage().set(PENDING_TOOL_CALL_REQUEST, reply);
+			this.toolCallsRequestedByCurrentStep = true;
 		}
 		else {
 			List<Message> exchange = new ArrayList<>(sentMessages);
 			exchange.add(reply);
 			getConversation().appendMessages(this, exchange);
 		}
+	}
+
+	@Override
+	public void reportTurnProgress(String step) {
+		this.toolCallsRequestedByCurrentStep = false;
+		super.reportTurnProgress(step);
 	}
 
 	/**
@@ -400,7 +440,7 @@ public final class ModelExecutionContext extends ExecutionContext {
 	 * @return whether a tool call request was pending
 	 */
 	public boolean appendToolRound(ToolResponseMessage results) {
-		AssistantMessage request = pendingToolCallRequestStorage().remove(PENDING_TOOL_CALL_REQUEST);
+		AssistantMessage request = removePendingToolCallRequest();
 		if (request == null) {
 			return false;
 		}
@@ -417,7 +457,7 @@ public final class ModelExecutionContext extends ExecutionContext {
 	 * @return whether a tool call request was pending
 	 */
 	public boolean appendPendingToolCallRequest() {
-		AssistantMessage request = pendingToolCallRequestStorage().remove(PENDING_TOOL_CALL_REQUEST);
+		AssistantMessage request = removePendingToolCallRequest();
 		if (request == null) {
 			return false;
 		}
@@ -439,6 +479,17 @@ public final class ModelExecutionContext extends ExecutionContext {
 	@Override
 	protected void completeTurn() {
 		appendPendingToolCallRequest();
+	}
+
+	private @Nullable AssistantMessage removePendingToolCallRequest() {
+		clearCompletedToolCalls();
+		return pendingToolCallRequestStorage().remove(PENDING_TOOL_CALL_REQUEST);
+	}
+
+	private synchronized void clearCompletedToolCalls() {
+		getStorage().remove(COMPLETED_TOOL_CALLS);
+		this.toolCallsToReplay = null;
+		this.toolCallToReport = false;
 	}
 
 	/**
@@ -499,20 +550,106 @@ public final class ModelExecutionContext extends ExecutionContext {
 	 * A {@link ToolExecutionException}, thrown by a tool like a {@code @Tool} method
 	 * failing, is turned into the result sent to the model, like a {@code ChatClient}
 	 * does by default, so the model can recover. Other exceptions fail the call.
+	 * <p>
+	 * When a run resumes, the tool calls already
+	 * {@link #completeToolCall(String, String, Supplier) completed} are not executed
+	 * again, unless they were requested by the step in progress, like a graph node also
+	 * calling the model, which is executed again as a whole.
 	 * @see ToolsContext#executeToolCall(String, String, String, ToolContext,
 	 * ExecutionContext)
 	 */
 	public ToolResponseMessage executeToolCalls(List<ToolCall> toolCalls) {
+		// Unless the step in progress requested them, like a graph node calling the model
+		// and executing its tool calls, which is executed again as a whole when resuming
+		boolean resumable = !this.toolCallsRequestedByCurrentStep;
 		List<MessagePart> responses = toolCalls.stream().<MessagePart>map(toolCall -> {
-			String s = executeToolCall(toolCall);
+			String s = resumable
+					? completeToolCall(toolCall.name(), toolCall.arguments(), () -> executeToolCall(toolCall))
+					: executeToolCall(toolCall);
 			return new ToolResultPart(toolCall.id(), toolCall.name(), List.of(TextPart.of(s)), false, null, Map.of());
 		}).toList();
+		clearCompletedToolCalls();
 		ToolResponseMessage results = ToolResponseMessage.builder().parts(responses).build();
 		AssistantMessage request = getPendingToolCallRequest();
 		if (request != null && request.getToolCalls().equals(toolCalls)) {
 			appendToolRound(results);
 		}
 		return results;
+	}
+
+	/**
+	 * Complete a tool call of the round in progress: execute it and keep its result in
+	 * the {@link #getStorage() storage} until the round completes, or return the result
+	 * it completed with before the run resumed.
+	 * <p>
+	 * A {@link ToolExecutionException} completes the tool call too, since the tool loop
+	 * can send it to the model: its message is the result returned when resuming. Other
+	 * exceptions do not complete it.
+	 * <p>
+	 * Before executing a tool call, the ones completed before it in the round are
+	 * {@link #reportTurnProgress(String) reported} as a {@code tool-call} step, so they
+	 * are not executed again if this one is interrupted or fails the run.
+	 * <p>
+	 * The tool calls of a round are completed one at a time, in order, so the first one
+	 * executed by a resumed run is the one that was interrupted. They are identified by
+	 * their name and arguments, since some model providers supply no id, and each result
+	 * is returned once, a request possibly holding identical tool calls.
+	 * @param name the name of the tool, as sent by the model
+	 * @param arguments the arguments of the call, as sent by the model
+	 * @param execution executes the tool call
+	 * @return the result of the tool call
+	 */
+	public String completeToolCall(String name, String arguments, Supplier<String> execution) {
+		CompletedToolCall completed = pollToolCallToReplay(name, arguments);
+		if (completed != null) {
+			return completed.result();
+		}
+		reportCompletedToolCall();
+		try {
+			String result = execution.get();
+			addCompletedToolCall(new CompletedToolCall(name, arguments, result));
+			return result;
+		}
+		catch (ToolExecutionException ex) {
+			// Unless the tool loop sends it to the model, it fails the run, and no later
+			// checkpoint holds it
+			String message = (StringUtils.hasText(ex.getMessage()) ? ex.getMessage() : String.valueOf(ex.getCause()));
+			addCompletedToolCall(new CompletedToolCall(name, arguments, message));
+			throw ex;
+		}
+	}
+
+	private synchronized @Nullable CompletedToolCall pollToolCallToReplay(String name, String arguments) {
+		if (this.toolCallsToReplay == null) {
+			this.toolCallsToReplay = new ArrayList<>(getStorage().getOrDefault(COMPLETED_TOOL_CALLS, List.of()));
+		}
+		for (CompletedToolCall toolCall : this.toolCallsToReplay) {
+			// Some model providers supply no arguments
+			if (toolCall.name().equals(name) && Objects.equals(toolCall.arguments(), arguments)) {
+				this.toolCallsToReplay.remove(toolCall);
+				return toolCall;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Report the tool call this context just completed, if any. The ones completed before
+	 * the run resumed are not reported again: a checkpoint taken before the interrupted
+	 * agent restored its state would not hold it.
+	 */
+	private synchronized void reportCompletedToolCall() {
+		if (this.toolCallToReport) {
+			this.toolCallToReport = false;
+			reportTurnProgress(TOOL_CALL);
+		}
+	}
+
+	private synchronized void addCompletedToolCall(CompletedToolCall toolCall) {
+		List<CompletedToolCall> completed = new ArrayList<>(getStorage().getOrDefault(COMPLETED_TOOL_CALLS, List.of()));
+		completed.add(toolCall);
+		getStorage().set(COMPLETED_TOOL_CALLS, completed);
+		this.toolCallToReport = true;
 	}
 
 	private String executeToolCall(ToolCall toolCall) {
@@ -530,6 +667,14 @@ public final class ModelExecutionContext extends ExecutionContext {
 	 */
 	public List<ToolCallback> getToolCallbacks() {
 		return this.toolsContext.getToolCallbacks();
+	}
+
+	/**
+	 * A completed tool call, with the message of its {@link ToolExecutionException} as
+	 * result if it failed.
+	 */
+	private record CompletedToolCall(String name, String arguments, String result) {
+
 	}
 
 }

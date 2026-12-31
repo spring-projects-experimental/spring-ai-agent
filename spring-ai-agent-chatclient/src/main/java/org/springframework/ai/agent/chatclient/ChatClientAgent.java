@@ -73,9 +73,10 @@ import org.springframework.util.Assert;
  *
  * <p>
  * Each tool round notifies {@link TurnHook turn hooks} and publishes
- * {@link TurnProgressedEvent} twice: when the model requests the tool calls, and when
- * their results are appended. This requires the client's tool-loop conversation history
- * to remain enabled. Tools that interrupt a run can obtain the resume value through
+ * {@link TurnProgressedEvent} when the model requests the tool calls, between two of
+ * them, and when their results are appended. This requires the client's tool-loop
+ * conversation history to remain enabled. Tools that interrupt a run can obtain the
+ * resume value through
  * {@link ExecutionContext#consumeResumeValue(ParameterizedTypeReference)}.
  *
  * <p>
@@ -83,8 +84,10 @@ import org.springframework.util.Assert;
  * the model already requested the next tool calls, they are executed as requested,
  * without calling the model again, so without model events nor additional usage:
  * <ul>
- * <li>All the tool calls of the request are executed, including the ones completed before
- * the interruption, and the first one consuming the resume value gets it.</li>
+ * <li>The tool calls of the request completed before the interruption are not executed
+ * again, including the ones whose failure was sent to the model, and the first one
+ * consuming the resume value gets it. This requires a {@code ToolCallingManager}
+ * executing the tool calls one at a time, like the default one.</li>
  * <li>A tool call that failed the run is executed again as is. If it can not succeed,
  * like one of an unknown tool, start a new run instead.</li>
  * <li>Per-call {@link ChatOptions} are not restored, so a tool only provided there can

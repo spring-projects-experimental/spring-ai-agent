@@ -17,7 +17,6 @@
 package org.springframework.ai.agent.graph;
 
 import org.jspecify.annotations.Nullable;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.AttributeKey;
@@ -31,6 +30,7 @@ import org.springframework.ai.agent.serialization.SerializableStorage;
 import org.springframework.ai.graph.Edge;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.util.Assert;
 
 /**
@@ -40,9 +40,10 @@ import org.springframework.util.Assert;
  * Node execution passes through {@link NodeInterceptor interceptors} and publishes
  * {@link NodeEvent events}. Each completed node ends a step of the turn: its name and
  * output are recorded in the storage of the context, see {@link #COMPLETED_NODE_KEY},
- * then it is {@link ExecutionContext#reportTurnProgress(String) reported}. An innermost
- * resume state resumes after the completed node of its storage; a parent resume state
- * continues within a subgraph or subagent.
+ * then it is {@link ExecutionContext#reportTurnProgress(String) reported}. A resume state
+ * resumes after the completed node of its storage, or from the start with the saved input
+ * if none completed, the next node continuing within the subgraph or subagent it was
+ * running, if any.
  *
  * <p>
  * Instances are stateless and thread-safe. Each walk requires its own context.
@@ -139,33 +140,28 @@ public class GraphWalker<I, O> {
 
 		Node<Object, Object> currentNode = (Node<Object, Object>) (Node) this.graph.getStartNode();
 		Object currentValue;
-		// Whether currentNode is executed normally (true), or is a subgraph or subagent
-		// node restored from a resume state, entered again as is (false)
-		boolean targetIsLeafNode = true;
-		// Pick up state to resume from if it is available and "teleport" to it, restoring
-		// the storage and the conversation owned by this level: nested contexts forking
-		// or isolating theirs restore it when they pick up the resume state
+		// Pick up state to resume from if it is available, restoring the storage and the
+		// conversation owned by this level: nested contexts forking or isolating theirs
+		// restore it when they pick up the resume state
 		var state = context.restoreResumeState(ResumeState.class);
 		if (state != null) {
-			if (state instanceof ParentResumeState parentState) {
-				currentNode = (Node<Object, Object>) this.graph.requireNode(parentState.getChildName());
-				// Jump to that node, which walks a subgraph or runs a subagent, with the
-				// input it was started with, recorded in the child state. As soon as
-				// the subgraph or subagent starts, it picks up the child resume state,
-				// now pending on the context, and teleports again, one nesting level
-				// deeper, until the innermost graph or agent resumes.
-				JsonNode nextInputSerialized = parentState.getChild().getSerializedInputValue();
-				currentValue = jsonMapper.treeToValue(nextInputSerialized,
-						jsonMapper.constructType(currentNode.getInputType().getType()));
-				Assert.state(currentValue != null, "reconstructed context input cannot be null");
-				targetIsLeafNode = false;
-			}
-			else {
-				String nodeName = context.getStorage().getOrNull(COMPLETED_NODE_KEY);
-				Assert.state(nodeName != null, "The resume state of the graph has no completed node");
+			// Continue from the last completed node, with its recorded output. When the
+			// next one was running a subgraph or a subagent, this one picks up the child
+			// resume state, now pending, one nesting level deeper.
+			String nodeName = context.getStorage().getOrNull(COMPLETED_NODE_KEY);
+			if (nodeName != null) {
 				currentNode = (Node<Object, Object>) this.graph.requireNode(nodeName);
 				currentValue = context.getStorage().getOrNull(completedNodeOutputKey(currentNode));
 				Assert.notNull(currentValue, "reconstructed node output cannot be null");
+			}
+			else {
+				ParameterizedTypeReference<I> inputType = this.graph.getInputType();
+				I savedInput = jsonMapper.treeToValue(state.getSerializedInputValue(),
+						jsonMapper.constructType(inputType.getType()));
+				Assert.state(savedInput != null, "reconstructed context input cannot be null");
+				// For the next checkpoints, when resuming without input
+				context.setInputValue(savedInput, inputType);
+				currentValue = savedInput;
 			}
 		}
 		else {
@@ -174,26 +170,20 @@ public class GraphWalker<I, O> {
 			currentValue = input;
 		}
 
+		boolean resumingInside = (state instanceof ParentResumeState);
 		while (true) {
-			if (targetIsLeafNode) {
-				// Not when we restored state to a subgraph or subagent node: its input
-				// is the current value, and the teleport above ultimately jumps to the
-				// correct subnode (where the recorded output is used as the currentValue)
-				Edge<Object, ?> edge = this.graph.resolveOutgoingEdge(currentNode, currentValue);
-
-				currentNode = (Node<Object, Object>) edge.getDestination();
-				currentValue = edge.getTransformer().apply(currentValue);
-			}
+			Edge<Object, ?> edge = this.graph.resolveOutgoingEdge(currentNode, currentValue);
+			currentNode = (Node<Object, Object>) edge.getDestination();
+			currentValue = edge.getTransformer().apply(currentValue);
 
 			if (currentNode == this.graph.getEndNode()) {
 				break;
 			}
 
-			// A subgraph or subagent node re-entered to resume inside it was already
-			// counted before the checkpoint restored with the storage of the contexts
-			boolean alreadyCountedBefore = !targetIsLeafNode;
-			// Reset for next node
-			targetIsLeafNode = true;
+			// A node executed again to resume inside it was already counted before the
+			// checkpoint restored with the storage of the contexts
+			boolean alreadyCountedBefore = resumingInside;
+			resumingInside = false;
 			String path = context.getPath();
 
 			context.getPipeline().publish(new NodeStartedEvent(path, currentNode.getName(), currentValue));

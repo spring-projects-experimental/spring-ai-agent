@@ -25,9 +25,9 @@ The terms are aligned with the [turn status](https://spring-ai-community.github.
 - **Turn**: what one attempt of an agent does, from its input to its output, like from a user message to the last answer of the model, with every tool call in between.
   A subagent runs a turn nested in the one of its parent.
 - **Tool round**: a tool call request of the model and the results of its tool calls.
-- **Step**: a part of a turn ending at a point the turn can be resumed from, like a completed graph node, a tool call request or a completed tool round of a `ChatClientAgent`, or an A2A task asking for input.
+- **Step**: a part of a turn ending at a point the turn can be resumed from, like a completed graph node, a completed tool call, a tool call request or a completed tool round of a `ChatClientAgent`, or an A2A task asking for input.
   Agents report the end of each step with `ExecutionContext#reportTurnProgress(step)`, which invokes the `TurnHook`s, like the one of the `SessionFeature` saving a checkpoint, then publishes a `TurnProgressedEvent`.
-  The conversation and storage of the context are then enough to resume the turn: the name of a step, like the one of a graph node, `tool-call-request` or `tool-round`, only tells hooks and listeners what completed, and is not unique.
+  The conversation and storage of the context are then enough to resume the turn: the name of a step, like the one of a graph node, `tool-call-request`, `tool-call` or `tool-round`, only tells hooks and listeners what completed, and is not unique.
 - **Resume state**: a checkpoint, the chain of the states of the nested contexts of the run, from the root one to the innermost one, see `ResumeState`.
   Each level but the innermost one is a `ParentResumeState`, naming the nested context its child resumes in, like the graph node running a subagent.
   A level can omit its conversation when it is held elsewhere: by a session for the main one, or by the parent level for a subgraph.
@@ -436,7 +436,7 @@ Each listener interface routes the events of its concern to its methods with `in
 | --- | --- | --- | --- | --- |
 | `RunStartedEvent`, `RunCompletedEvent`, `RunFailedEvent`, `RunInterruptedEvent` | By the top-level agent only, when the run starts or resumes, and when it ends | `RunListener` | `RunHook` | |
 | `AgentStartedEvent`, `AgentResumedEvent`, `AgentCompletedEvent`, `AgentFailedEvent`, `AgentInterruptedEvent` | By every agent, the top-level one and subagents, around its invocation | `AgentLifecycleListener` | `AgentLifecycleHook` | |
-| `TurnProgressedEvent` | At the end of each [step](#vocabulary) of a turn: when a graph node completes, when the model of a `ChatClientAgent` requests tool calls, when their tool round completes, or when the task of an `A2ANativeRemoteAgent` asks for input or authentication | `AgentListener<TurnProgressedEvent>` | `TurnHook` | |
+| `TurnProgressedEvent` | At the end of each [step](#vocabulary) of a turn: when a graph node completes, when the model of a `ChatClientAgent` requests tool calls, before executing a tool call following a completed one of the same request, when the tool round of a `ChatClientAgent` completes, or when the task of an `A2ANativeRemoteAgent` asks for input or authentication | `AgentListener<TurnProgressedEvent>` | `TurnHook` | |
 | `NodeStartedEvent`, `NodeCompletedEvent`, `NodeFailedEvent` | Around each node execution | `NodeListener` | | `NodeInterceptor` |
 | `ModelCallStartedEvent`, `ModelCallCompletedEvent`, `ModelCallFailedEvent` | Around each model call | `ModelListener` | | `ModelCallInterceptor` |
 | `ModelFrameEvent` | For each content frame of a model response: its deltas with model streaming, then its complete frames | `ModelListener` | | |
@@ -523,19 +523,25 @@ They must be thread-safe, since they run concurrently within [parallel branches]
   Another run is refused while one executes or waits for the answer to its interruption, a `Question` of kind `SessionFeature.QUESTION_KIND`, and so is an answer sent twice.
   `TurnService#stop` stops a run from outside: it fails when its current step completes, and can be resumed.
   A run whose process died, or that failed with an `Error`, holds its session until it is run again with the same `RunIdentification` and its input, which takes over the previous attempt, or until it is stopped.
-  An answer never takes over an attempt that may still execute, so when the process died while resuming, the run must be stopped before sending the answer again.
   A session waiting for an answer has no turn to stop: to abandon the question, call `TurnService#resume` then `TurnService#end`.
-- **Tool rounds of a `ChatClientAgent`**: each one saves two checkpoints, when the model requests the tool calls, reported by the `ModelCallAdvisor`, and when the round is appended to the conversation, reported by the `CheckpointAdvisor`, so the tools of previous rounds are not executed again.
+- **Tool rounds of a `ChatClientAgent`**: each one saves a checkpoint when the model requests the tool calls, reported by the `ModelCallAdvisor`, and another one when the round is appended to the conversation, reported by the `CheckpointAdvisor`, so the tools of previous rounds are not executed again.
   A turn resumed with a pending request replays it in place of its first model call: the tool calls are executed as first requested, and the replayed round has no model events and adds no usage.
-  All the tool calls of the request are executed, including the ones completed before the interruption, and the first one consuming the resume value gets it.
   A tool call that failed the run is executed again as is, like with a `ModelGraphAgent`, so one that cannot succeed, like the one of an unknown tool, requires a new run id.
   The `ChatOptions` of a call are not restored, so a tool only provided there cannot be executed on resume.
+- **Tool calls**: with a `ChatClientAgent`, or a graph node executing the tool calls requested by a previous one, like `AgentNodes.executeToolCalls(..)` in the `ToolCallLoop`, a checkpoint holding the results of the completed tool calls of a request, including the failures sent to the model, is saved before executing the next one, so they are not executed again.
+  The first tool call executed on resume is then the one that was interrupted, which gets the resume value, or the state of the agent it was running, even when the request calls the same tool several times.
+  Each of these checkpoints repeats the previous results of the request, so their total size grows with the square of its number of tool calls.
+  This requires tool calls executed one at a time, like a `ChatClient` does by default: a run using a `ToolCallingManager` executing them in parallel may not resume where it left off.
 - **How a run resumes**: at any nesting depth, where it left off.
-  A graph follows its edges again from the output of the last completed node, so its edge conditions and transformers must be pure.
+  A graph follows its edges again from the output of the last completed node, or from its input if none completed, so its edge conditions and transformers must be pure.
+  The next node is executed again, and an agent or a subgraph it was running, whatever its name, resumes when it is started again.
   A [parallel node](#parallel-execution) is atomic: it is executed again as a whole.
-- **Human in the loop**: `AgentNodes.interrupt(..)`, or a tool throwing an `InteractionRequiredException`, pauses the run with a question.
+- **Human in the loop**: `AgentNodes.interrupt(..)`, or a node, an interceptor or a `ToolCallback` throwing an `InteractionRequiredException`, pauses the run with a question.
+  The one thrown by a `@Tool` method or a function is a tool failure like any other, sent to the model, since Spring AI wraps it: ask from a `ToolCallInterceptor` instead.
   `result(..)` throws the exception, and an asynchronous run ends with a `RunInterruptedEvent`.
   `resumeResult(runId, value)` or `resumeRun(runId, value)` resumes it with the answer, even with an agent built again after a restart, given a durable session repository like the JDBC one.
+  An answer is refused unless the session waits for it, and is discarded once the resumed run completes a step without consuming it.
+  A run that failed, even after an answer, only resumes when run again with its input, and asks its question again if the answered step did not complete: an answer is used once.
   The run resumes from its last checkpoint, executing again the step that interrupted it, without its input, which requires a feature calling `ExecutionPipeline.Builder#resumable()` when installed, like a `SessionFeature` with checkpointing, otherwise an `IllegalStateException` is thrown.
   Each agent resuming is invoked with `AbstractAgent#resume(context)` and publishes an `AgentResumedEvent`.
   A subagent resumes when its parent invokes it with `nestedResult(..)` while resuming from the step running it, its input being ignored, or with `resumeNestedResult(..)`, without input and optionally with a value of its own: an agent wrapping another one, like an adapter converting its input and output, uses it to resume the wrapped agent with the resume value converted.
@@ -624,7 +630,13 @@ Setting an attribute twice on the same context fails, except that the factory of
 ## Known limitations
 
 - **Parallel branches.** `ThreadLocal`s, like the ones of tracing or logging, are not propagated to their threads.
-- **Agents as tools.** The context of a subagent exposed as a tool is named after the tool, which is neither the name of a graph node nor unique when the model calls it more than once.
-  A `ChatClientAgent` resumes from a checkpoint taken inside it when it is the only agent tool called by the request, while resuming may fail with several ones, or under a `ModelGraphAgent`.
+- **Graph nodes calling a model and executing its tool calls.** Such a node is executed again as a whole, so a run where several of its tool calls ask for an approval never completes.
+  An agent it was running as a tool resumes with its previous input, even if the model requests something else, and the interrupted request stays in the conversation, without results.
+  Use a `ToolCallLoop`, or a node of its own for the tool calls, with `AgentNodes.executeToolCalls(..)`.
+- **`ChatClient` called by a graph node.** With a `ToolEventsAdvisor`, while a tool call request of the graph is pending, a tool call identical to a previous one gets its result without being executed.
+- **Answers.** An answer does not tell which question it answers: it goes to the first one consuming the resume value.
+  An answer sent again once the run waits at its next question, for example by a double click, answers this one: compare `TurnService#pendingQuestion` with the question that was shown before resuming.
+  A step can only ask one question, since it is executed again with the last answer only: use a graph node, or a tool call, for each of them, outside of a parallel node.
+  A `ToolCallInterceptor` asking to approve the call of an agent, which asks a question itself, is executed again on resume and consumes the answer to this question, so the run never completes.
 - **Reactor.** Model streaming currently adapts the Reactor `Flux` of `ChatModel#stream` to a `Source`, consumed on the agent thread.
   The target is to replace this Reactor-based infrastructure with a pure `Source` one in Spring AI 3.0.

@@ -35,7 +35,7 @@ package org.springframework.ai.agent;
  * @author Christian Tzolov
  * @param path the path of the context of the agent running the turn
  * @param step the name of the completed step, like the name of a graph node,
- * {@code tool-call-request} or {@code tool-round}
+ * {@code tool-call-request}, {@code tool-call} or {@code tool-round}
  */
 public record TurnProgressedEvent(String path, String step) implements AgentEvent {
 }

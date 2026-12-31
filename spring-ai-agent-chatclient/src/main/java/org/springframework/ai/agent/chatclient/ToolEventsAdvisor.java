@@ -17,10 +17,12 @@
 package org.springframework.ai.agent.chatclient;
 
 import java.util.List;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.ai.agent.ExecutionContext;
+import org.springframework.ai.agent.ModelExecutionContext;
 import org.springframework.ai.agent.tools.ToolsContext;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
@@ -124,9 +126,15 @@ public class ToolEventsAdvisor implements CallAdvisor {
 
 		@Override
 		public String call(String toolInput, @Nullable ToolContext toolContext) {
+			String name = getToolDefinition().name();
 			// Spring AI does not give the id of the call to the callback
-			return this.toolsContext.executeToolCall(null, getToolDefinition().name(), toolInput, toolContext,
+			Supplier<String> execution = () -> this.toolsContext.executeToolCall(null, name, toolInput, toolContext,
 					this.context);
+			// Without a round in progress in the context, like for a client called by a
+			// graph node, nothing tells when to forget the result
+			return (this.context instanceof ModelExecutionContext modelContext
+					&& modelContext.getPendingToolCallRequest() != null)
+							? modelContext.completeToolCall(name, toolInput, execution) : execution.get();
 		}
 
 	}
