@@ -79,6 +79,7 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.part.MediaPart;
 import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.ai.chat.messages.part.OpaquePayload;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.messages.part.StreamingParts;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.model.ChatModel;
@@ -107,6 +108,22 @@ import static org.assertj.core.api.Assertions.catchThrowable;
  * @author Christian Tzolov
  */
 class ChatClientAgentTests {
+
+	@Test
+	void replyWithoutPartsProducesAnEmptyString() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply(AssistantMessage.builder().build());
+		Agent<String, String> agent = ChatClientAgent.of(ChatClient.create(chatModel));
+
+		assertThat(agent.result("hello").output()).isEmpty();
+	}
+
+	@Test
+	void reasoningOnlyReplyProducesAnEmptyString() {
+		AssistantMessage reply = AssistantMessage.builder().part(ReasoningPart.of("Thinking")).build();
+		Agent<String, String> agent = ChatClientAgent.of(ChatClient.create(new ScriptedChatModel().reply(reply)));
+
+		assertThat(agent.result("hello").output()).isEmpty();
+	}
 
 	@Test
 	void toolsOfTheChatClientAreUsedAndIntercepted() {

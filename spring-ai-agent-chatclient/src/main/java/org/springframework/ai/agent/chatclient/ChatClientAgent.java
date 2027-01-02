@@ -244,8 +244,8 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 		}
 		else {
 			response = Objects.requireNonNull(request.call().chatResponse(), "The ChatClient returned no ChatResponse");
-			output = (O) Objects.requireNonNull(Objects.requireNonNull(response.getResult()).getOutput().getText(),
-					"The ChatClient returned no content");
+			String text = Objects.requireNonNull(response.getResult()).getOutput().getText();
+			output = (O) (text != null ? text : "");
 		}
 		// The last tool round, if its tools returned their result directly
 		checkpointAdvisor.completeTurn(response);
